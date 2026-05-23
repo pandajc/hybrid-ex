@@ -3,15 +3,10 @@ package main
 import (
 	"flag"
 	"fmt"
-	"hybrid-ex/match-svr/internal/config"
-	"hybrid-ex/match-svr/internal/server"
-	"hybrid-ex/match-svr/internal/svc"
-	"hybrid-ex/match-svr/match_svr"
-
-	// "hybrid-ex/match-svr/internal/config"
-	// "hybrid-ex/match-svr/internal/server"
-	// "hybrid-ex/match-svr/internal/svc"
-	// "hybrid-ex/match-svr/match_svr"
+	"hybrid-ex/service/match-svr/internal/config"
+	"hybrid-ex/service/match-svr/internal/server"
+	"hybrid-ex/service/match-svr/internal/svc"
+	"hybrid-ex/service/match-svr/match_svr"
 
 	"github.com/zeromicro/go-zero/core/conf"
 	"github.com/zeromicro/go-zero/core/service"

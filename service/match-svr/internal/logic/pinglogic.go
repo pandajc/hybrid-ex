@@ -3,8 +3,8 @@ package logic
 import (
 	"context"
 
-	"hybrid-ex/match-svr/internal/svc"
-	"hybrid-ex/match-svr/match_svr"
+	"hybrid-ex/service/match-svr/internal/svc"
+	"hybrid-ex/service/match-svr/match_svr"
 
 	"github.com/zeromicro/go-zero/core/logx"
 )

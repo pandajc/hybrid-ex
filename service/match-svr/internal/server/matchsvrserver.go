@@ -7,9 +7,9 @@ package server
 import (
 	"context"
 
-	"hybrid-ex/match-svr/internal/logic"
-	"hybrid-ex/match-svr/internal/svc"
-	"hybrid-ex/match-svr/match_svr"
+	"hybrid-ex/service/match-svr/internal/logic"
+	"hybrid-ex/service/match-svr/internal/svc"
+	"hybrid-ex/service/match-svr/match_svr"
 )
 
 type MatchSvrServer struct {

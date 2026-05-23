@@ -5,7 +5,9 @@
 #   make run svc=<service>- 运行已编译的服务 (不重新编译)
 
 BINARY_DIR = bin
-SERVICES = match-svr
+SERVICE_DIR = service
+# 自动发现 service/ 目录下的所有服务
+SERVICES := $(shell ls -d $(SERVICE_DIR)/*/ 2>/dev/null | xargs -n1 basename)
 GOFLAGS = -v
 LDFLAGS = -s -w
 
@@ -30,7 +32,7 @@ banner:
 $(SERVICES):
 	@echo "$(BLUE)Building $@...$(NC)"
 	@mkdir -p $(BINARY_DIR)
-	@cd $@ && go build $(GOFLAGS) -ldflags "$(LDFLAGS)" -o ../$(BINARY_DIR)/$@
+	@cd $(SERVICE_DIR)/$@ && go build $(GOFLAGS) -ldflags "$(LDFLAGS)" -o ../../$(BINARY_DIR)/$@
 	@echo "$(GREEN)✓ $@ built successfully$(NC)"
 
 # 运行服务（编译后运行）
@@ -46,9 +48,9 @@ run:
 	$(eval SVC := $(if $(svc),$(svc),$(SVC)))
 	@echo "$(BLUE)Building and running $(SVC)...$(NC)"
 	@mkdir -p $(BINARY_DIR)
-	@cd $(SVC) && go build $(GOFLAGS) -ldflags "$(LDFLAGS)" -o ../$(BINARY_DIR)/$(SVC)
+	@cd $(SERVICE_DIR)/$(SVC) && go build $(GOFLAGS) -ldflags "$(LDFLAGS)" -o ../../$(BINARY_DIR)/$(SVC)
 	@echo "$(GREEN)✓ $(SVC) built successfully$(NC)"
-	@cd $(SVC) && ../$(BINARY_DIR)/$(SVC)
+	@cd $(SERVICE_DIR)/$(SVC) && ../../$(BINARY_DIR)/$(SVC)
 
 # 清理构建产物
 clean:
