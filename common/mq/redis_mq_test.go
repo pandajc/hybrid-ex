@@ -1,9 +1,8 @@
-package mq_test
+package mq
 
 import (
 	"context"
 	"fmt"
-	"hybrid-ex/common/mq"
 	"testing"
 	"time"
 
@@ -20,11 +19,10 @@ func TestRedisProducer_SendMessage(t *testing.T) {
 	})
 	topic := "unit_test2"
 
-	redisMQ := mq.NewRedisMQ(redisClient)
-	producer := redisMQ.NewProducer(topic)
-	consumer, err := redisMQ.NewConsumer(ctx, topic, "testgroup")
+	producer := NewRedisProducer(redisClient, topic)
+	consumer, err := NewRedisConsumer(ctx, redisClient, topic, "testgroup")
 	if err != nil {
-		t.Errorf("NewConsumer err:: %v", err)
+		t.Errorf("NewRedisConsumer err:: %v", err)
 		return
 	}
 	go func() {

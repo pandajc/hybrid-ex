@@ -13,7 +13,7 @@ type MqMessage struct {
 }
 
 // Producer 消息生产者接口
-type Producer interface {
+type IProducer interface {
 	// SendMessage 发送单条消息
 	SendMessage(ctx context.Context, key string, value []byte) error
 
@@ -22,7 +22,7 @@ type Producer interface {
 }
 
 // Consumer 消费者接口
-type Consumer interface {
+type IConsumer interface {
 	// Fetch 接收单条消息（阻塞直到有消息或上下文取消）
 	Fetch(ctx context.Context) (*MqMessage, error)
 
@@ -33,14 +33,14 @@ type Consumer interface {
 	Close() error
 }
 
-// IMQ 消息队列接口（统一入口）
-type IMQ interface {
-	// NewProducer 创建生产者
-	NewProducer(topic string) Producer
+// // IMQ 消息队列接口（统一入口）
+// type IMQ interface {
+// 	// NewProducer 创建生产者
+// 	NewProducer(topic string) Producer
 
-	// NewConsumer 创建消费者
-	NewConsumer(ctx context.Context, topic, group string) (Consumer, error)
+// 	// NewConsumer 创建消费者
+// 	NewConsumer(ctx context.Context, topic, group string) (Consumer, error)
 
-	// Close 关闭连接
-	Close() error
-}
+// 	// Close 关闭连接
+// 	Close() error
+// }

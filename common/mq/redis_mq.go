@@ -15,22 +15,13 @@ import (
 	"go.opentelemetry.io/otel"
 )
 
-// RedisMQ Redis Stream 消息队列实现
-type RedisMQ struct {
-	rdb *redis.Redis
-}
-
-func NewRedisMQ(rdb *redis.Redis) IMQ {
-	return &RedisMQ{rdb: rdb}
-}
-
 type RedisProducer struct {
-	client *redis.Redis
-	topic  string
+	rdb   *redis.Redis
+	topic string
 }
 
-func (r *RedisMQ) NewProducer(topic string) Producer {
-	return &RedisProducer{client: r.rdb, topic: topic}
+func NewRedisProducer(rdb *redis.Redis, topic string) IProducer {
+	return &RedisProducer{rdb: rdb, topic: topic}
 }
 
 func (p *RedisProducer) SendMessage(ctx context.Context, key string, value []byte) error {
@@ -48,7 +39,7 @@ func (p *RedisProducer) SendMessage(ctx context.Context, key string, value []byt
 	for _, headerKey := range mc.Keys() {
 		fields["header_"+headerKey] = mc.Get(headerKey)
 	}
-	_, err := p.client.XAddCtx(ctx, p.topic, false, "", fields)
+	_, err := p.rdb.XAddCtx(ctx, p.topic, false, "", fields)
 	if err != nil {
 		return fmt.Errorf("failed to send message: %w", err)
 	}
@@ -62,7 +53,7 @@ func (p *RedisProducer) Close() error {
 
 // Consumer Redis 消费者实现
 type RedisConsumer struct {
-	client       *redis.Redis
+	rdb          *redis.Redis
 	group        string
 	stream       string
 	consumerName string
@@ -70,27 +61,27 @@ type RedisConsumer struct {
 }
 
 // NewConsumer 创建消费者
-func (r *RedisMQ) NewConsumer(ctx context.Context, topic, group string) (Consumer, error) {
+func NewRedisConsumer(ctx context.Context, rdb *redis.Redis, topic, group string) (IConsumer, error) {
 
-	_, err := r.rdb.XGroupCreateMkStreamCtx(ctx, topic, group, "0")
+	_, err := rdb.XGroupCreateMkStreamCtx(ctx, topic, group, "0")
 	if err != nil {
 		if strings.Contains(err.Error(), "BUSYGROUP Consumer Group name already exists") {
-			logc.Infof(ctx, "group %v exists", group)
+			logc.Infof(ctx, "group %s exists, topic %s", group, topic)
 		} else {
-			return nil, fmt.Errorf("failed to create consumer group: %w", err)
+			return nil, fmt.Errorf("failed to create consumer group: %w, topic %s", err, topic)
 		}
 	}
 
 	// 创建阻塞节点用于 XReadGroup
-	blockingNode, err := redis.CreateBlockingNode(r.rdb)
+	blockingNode, err := redis.CreateBlockingNode(rdb)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create blocking node: %w", err)
+		return nil, fmt.Errorf("failed to create blocking node: %w, topic %s", err, topic)
 	}
 
 	hostname, _ := os.Hostname()
 
 	return &RedisConsumer{
-		client:       r.rdb,
+		rdb:          rdb,
 		stream:       topic,
 		group:        group,
 		consumerName: hostname,
@@ -100,7 +91,7 @@ func (r *RedisMQ) NewConsumer(ctx context.Context, topic, group string) (Consume
 
 // Fetch 接收单条消息
 func (c *RedisConsumer) Fetch(ctx context.Context) (*MqMessage, error) {
-	result, err := c.client.XReadGroupCtx(ctx, c.blockingNode, c.group, c.consumerName, 1, 5*time.Second, false, c.stream, ">")
+	result, err := c.rdb.XReadGroupCtx(ctx, c.blockingNode, c.group, c.consumerName, 1, 5*time.Second, false, c.stream, ">")
 	if err != nil && err != red.Nil {
 		return nil, err
 	}
@@ -115,9 +106,9 @@ func (c *RedisConsumer) Fetch(ctx context.Context) (*MqMessage, error) {
 
 // Commit 提交消息
 func (c *RedisConsumer) Commit(ctx context.Context, msg *MqMessage) error {
-	_, err := c.client.XAckCtx(ctx, c.stream, c.group, msg.ID)
+	_, err := c.rdb.XAckCtx(ctx, c.stream, c.group, msg.ID)
 	if err != nil {
-		return fmt.Errorf("failed to commit message: %w", err)
+		return fmt.Errorf("failed to commit message: %w, topic %s", err, c.stream)
 	}
 	return nil
 }
@@ -154,10 +145,5 @@ func (c *RedisConsumer) Close() error {
 	if c.blockingNode != nil {
 		c.blockingNode.Close()
 	}
-	return nil
-}
-
-// Close 关闭连接
-func (r *RedisMQ) Close() error {
 	return nil
 }

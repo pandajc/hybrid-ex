@@ -8,23 +8,14 @@ import (
 	"github.com/zeromicro/go-queue/kq"
 )
 
-// KafkaMQ Kafka 消息队列
-type KafkaMQ struct {
-	brokers []string
-}
-
-func NewKafkaMQ(brokers []string) (IMQ, error) {
-	return &KafkaMQ{brokers: brokers}, nil
-}
-
 // ========== Producer ==========
 
 type KafkaProducer struct {
 	pusher *kq.Pusher
 }
 
-func (k *KafkaMQ) NewProducer(topic string) Producer {
-	pusher := kq.NewPusher(k.brokers, topic, kq.WithSyncPush())
+func NewKafkaProducer(brokers []string, topic string) IProducer {
+	pusher := kq.NewPusher(brokers, topic, kq.WithSyncPush())
 	return &KafkaProducer{pusher: pusher}
 }
 
@@ -49,9 +40,9 @@ type KafkaConsumer struct {
 	pendingMsg map[string]*kafka.Message // 待提交的消息
 }
 
-func (k *KafkaMQ) NewConsumer(ctx context.Context, topic, group string) (Consumer, error) {
+func NewKafkaConsumer(ctx context.Context, brokers []string, topic, group string) (IConsumer, error) {
 	reader := kafka.NewReader(kafka.ReaderConfig{
-		Brokers:  k.brokers,
+		Brokers:  brokers,
 		Topic:    topic,
 		GroupID:  group,
 		MinBytes: 10e3, // 10KB
@@ -91,10 +82,5 @@ func (c *KafkaConsumer) Close() error {
 	if c.reader != nil {
 		return c.reader.Close()
 	}
-	return nil
-}
-
-// Close 关闭连接
-func (k *KafkaMQ) Close() error {
 	return nil
 }
