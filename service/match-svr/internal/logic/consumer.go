@@ -9,7 +9,8 @@ import (
 )
 
 type MatchConsumer struct {
-	ConsumerMetas map[string]*ConsumerMeta
+	ConsumerMetas     map[string]*ConsumerMeta
+	SnapshotProcessor *SnapshotProcessor
 }
 
 type ConsumerMeta struct {
@@ -27,9 +28,11 @@ const (
 	ConsumerTopicMarket = "market_order"
 )
 
-func NewMatchConsumer(ctx context.Context, svcCtx *svc.ServiceContext) MatchConsumer {
+func NewMatchConsumer(ctx context.Context, svcCtx *svc.ServiceContext,
+	snapshotProcessor *SnapshotProcessor) MatchConsumer {
 	return MatchConsumer{
-		ConsumerMetas: InitConsumerMetas(ctx, svcCtx),
+		ConsumerMetas:     InitConsumerMetas(ctx, svcCtx),
+		SnapshotProcessor: snapshotProcessor,
 	}
 }
 
@@ -109,6 +112,7 @@ func (c *MatchConsumer) process(ctx context.Context) {
 	cancelCh := cancelConsumerMeta.Chan
 	marketCh := marketConsumerMeta.Chan
 	limitCh := limitConsumerMeta.Chan
+	snapshotPersistSignalChan := c.SnapshotProcessor.SnapshotPersistSignalChan
 	cancelProcessFuc := cancelConsumerMeta.ProcessFuc
 	marketProcessFuc := marketConsumerMeta.ProcessFuc
 	limitProcessFuc := limitConsumerMeta.ProcessFuc
@@ -117,6 +121,10 @@ func (c *MatchConsumer) process(ctx context.Context) {
 		case cancelOrder := <-cancelCh:
 			logc.Debugf(ctx, "cancel order in case a ==== %v", cancelOrder)
 			cancelProcessFuc(cancelOrder)
+		case <-snapshotPersistSignalChan:
+			logc.Debugf(ctx, "snapshot signal in case a ==== ")
+			// todo
+			c.SnapshotProcessor.PersistOrderBook(ctx, nil, nil)
 		case marketOrder := <-marketCh:
 		priorityCancel1:
 			for {
@@ -124,6 +132,10 @@ func (c *MatchConsumer) process(ctx context.Context) {
 				case cancelOrder := <-cancelCh:
 					logc.Debugf(ctx, "cancel order in case b ==== %v", cancelOrder)
 					cancelProcessFuc(cancelOrder)
+				case <-snapshotPersistSignalChan:
+					logc.Debugf(ctx, "snapshot signal in case b ==== ")
+					// todo
+					c.SnapshotProcessor.PersistOrderBook(ctx, nil, nil)
 				default:
 					break priorityCancel1
 				}
@@ -139,6 +151,10 @@ func (c *MatchConsumer) process(ctx context.Context) {
 					case cancelOrder := <-cancelCh:
 						logc.Debugf(ctx, "cancel order in case c ==== %v", cancelOrder)
 						cancelProcessFuc(cancelOrder)
+					case <-snapshotPersistSignalChan:
+						logc.Debugf(ctx, "snapshot signal in case b ==== ")
+						// todo
+						c.SnapshotProcessor.PersistOrderBook(ctx, nil, nil)
 					default:
 						break priorityCancel2
 					}
