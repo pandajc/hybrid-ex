@@ -20,8 +20,8 @@ type MatchConsumer struct {
 	ConsumerMetas     map[string]*ConsumerMeta
 	SnapshotProcessor *SnapshotProcessor
 	// topic -> partion -> offset
-	offsets   map[string]map[int]string
-	orderBook *OrderBook
+	offsets         map[string]map[int]string
+	matchEnginePool *MatchEnginePool
 }
 
 type ConsumerMeta struct {
@@ -29,35 +29,46 @@ type ConsumerMeta struct {
 	Topic      string
 	Group      string
 	Chan       chan *mq.MqMessage
-	ProcessFuc func(ctx context.Context, order *Order) error
+	ProcessFuc func(ctx context.Context, matchEngine *MatchEngine, order *Order) error
 }
 
 func NewMatchConsumer(ctx context.Context,
 	svcCtx *svc.ServiceContext,
 	snapshotProcessor *SnapshotProcessor,
-	orderBook *OrderBook,
+	matchEnginePool *MatchEnginePool,
 	offsets map[string]map[int]string) *MatchConsumer {
 
 	topics := consts.MatchOrderTopics
-	offsets = checkAndFillOffsetsMap(topics, svcCtx.Config.Market, offsets)
+	var markets []string
+	for _, m := range svcCtx.Config.Markets {
+		markets = append(markets, m.Market)
+	}
+	offsets = checkAndFillOffsetsMap(topics, markets, offsets)
 	metas := initConsumerMetas(ctx, svcCtx, offsets)
 	return &MatchConsumer{
 		ConsumerMetas:     metas,
 		SnapshotProcessor: snapshotProcessor,
 		offsets:           offsets,
-		orderBook:         orderBook,
+		matchEnginePool:   matchEnginePool,
 	}
 }
 
-func checkAndFillOffsetsMap(topics []string, market string, offsets map[string]map[int]string) map[string]map[int]string {
+func checkAndFillOffsetsMap(topics []string, markets []string, offsets map[string]map[int]string) map[string]map[int]string {
 	for _, topic := range topics {
 		partitionOffsets := offsets[topic]
 		if len(partitionOffsets) == 0 {
+			partitionOffsets = make(map[int]string)
+		}
+		// topic -> partition(market) -> offset
+		for _, market := range markets {
 			partition, ok := mq.GetPartitionByMarket(market)
 			if !ok {
-				panic(fmt.Errorf("market %v has no market partition map", market))
+				panic(fmt.Errorf("market %v has no partition", market))
 			}
-			partitionOffsets = map[int]string{partition: "0"}
+			_, hasOffset := partitionOffsets[partition]
+			if !hasOffset {
+				partitionOffsets = map[int]string{partition: "0"}
+			}
 		}
 		offsets[topic] = partitionOffsets
 	}
@@ -71,15 +82,18 @@ func initConsumerMetas(ctx context.Context, svcCtx *svc.ServiceContext, offsets 
 
 	topicConfigs := []struct {
 		topic       string
-		processFunc func(ctx context.Context, order *Order) error
+		processFunc func(ctx context.Context, matchEngine *MatchEngine, order *Order) error
 	}{
-		{consts.TopicOrderCancel, func(ctx context.Context, order *Order) error {
+		{consts.TopicOrderCancel, func(ctx context.Context, matchEngine *MatchEngine, order *Order) error {
+			matchEngine.CancelOrder(order.OrderID)
 			return nil
 		}},
-		{consts.TopicOrderMarket, func(ctx context.Context, order *Order) error {
+		{consts.TopicOrderMarket, func(ctx context.Context, matchEngine *MatchEngine, order *Order) error {
+			matchEngine.Match(order)
 			return nil
 		}},
-		{consts.TopicOrderLimit, func(ctx context.Context, order *Order) error {
+		{consts.TopicOrderLimit, func(ctx context.Context, matchEngine *MatchEngine, order *Order) error {
+			matchEngine.Match(order)
 			return nil
 		}},
 	}
@@ -146,7 +160,7 @@ func (c *MatchConsumer) process(ctx context.Context) {
 			c.processMsg(ctx, cancelOrderMsg)
 		case <-snapshotPersistSignalChan:
 			logc.Debugf(ctx, "snapshot signal in case a ==== ")
-			c.SnapshotProcessor.PersistOrderBook(ctx, c.orderBook, c.offsets)
+			c.doPersistOrderBooks(ctx)
 		case marketOrderMsg := <-marketCh:
 		priorityCancel1:
 			for {
@@ -156,7 +170,7 @@ func (c *MatchConsumer) process(ctx context.Context) {
 					c.processMsg(ctx, cancelOrderMsg)
 				case <-snapshotPersistSignalChan:
 					logc.Debugf(ctx, "snapshot signal in case b ==== ")
-					c.SnapshotProcessor.PersistOrderBook(ctx, c.orderBook, c.offsets)
+					c.doPersistOrderBooks(ctx)
 				default:
 					break priorityCancel1
 				}
@@ -174,8 +188,7 @@ func (c *MatchConsumer) process(ctx context.Context) {
 						c.processMsg(ctx, cancelOrderMsg)
 					case <-snapshotPersistSignalChan:
 						logc.Debugf(ctx, "snapshot signal in case b ==== ")
-						// todo
-						c.SnapshotProcessor.PersistOrderBook(ctx, c.orderBook, c.offsets)
+						c.doPersistOrderBooks(ctx)
 					default:
 						break priorityCancel2
 					}
@@ -194,6 +207,10 @@ func (c *MatchConsumer) process(ctx context.Context) {
 	}
 }
 
+func (c *MatchConsumer) doPersistOrderBooks(ctx context.Context) {
+	c.SnapshotProcessor.PersistAllOrderBook(ctx, c.matchEnginePool.GetAllOrderBooks(), c.offsets)
+}
+
 func (c *MatchConsumer) processMsg(ctx context.Context, msg *mq.MqMessage) error {
 	meta, ok := c.ConsumerMetas[msg.Topic]
 	if !ok {
@@ -206,7 +223,12 @@ func (c *MatchConsumer) processMsg(ctx context.Context, msg *mq.MqMessage) error
 		return err
 	}
 	logc.Infof(ctx, "parse msg get order: %v", order)
-	err = meta.ProcessFuc(ctx, order)
+	engine, err := c.matchEnginePool.GetEngine(order.Market)
+	if err != nil {
+		logc.Errorf(ctx, "GetEngine err %v", err)
+		return err
+	}
+	err = meta.ProcessFuc(ctx, engine, order)
 	if err != nil {
 		logc.Errorf(ctx, "ProcessFuc err: %v, order: %v", err, order)
 		return err

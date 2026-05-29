@@ -34,27 +34,40 @@ func (sp *SnapshotProcessor) Stop() {
 	sp.ticker.Stop()
 }
 
-func (sp *SnapshotProcessor) PersistOrderBook(ctx context.Context, orderBook *OrderBook,
-	offsets map[string]map[int]string) {
+func (sp *SnapshotProcessor) persistOrderBook(ctx context.Context, orderBook *OrderBook,
+	offsets map[string]map[int]string) error {
+
 	obSnapshot := orderBook.CreateOrderBookSnapshot(offsets)
 	rdb := sp.svcCtx.Rdb
 	key := sp.buildSnapshotKey(obSnapshot.Market)
 	b, err := json.Marshal(obSnapshot)
 	if err != nil {
 		logc.Errorf(ctx, "Process json.Marshal err: %v", err)
-		return
+		return err
 	}
 	_, err = rdb.LpushCtx(ctx, key, b)
 	if err != nil {
 		logc.Errorf(ctx, "Process rdb.Lpush err: %v", err)
-		return
+		return err
 	}
 	// 删除多余的
 	err = rdb.LtrimCtx(ctx, key, 0, 100)
 	if err != nil {
 		logc.Errorf(ctx, "Process rdb.Ltrim err: %v", err)
+		return err
 	}
+	return nil
+}
 
+func (sp *SnapshotProcessor) PersistAllOrderBook(ctx context.Context, orderBooks []*OrderBook,
+	offsets map[string]map[int]string) error {
+	for _, ob := range orderBooks {
+		err := sp.persistOrderBook(ctx, ob, offsets)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (sp *SnapshotProcessor) buildSnapshotKey(market string) string {

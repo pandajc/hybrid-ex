@@ -4,37 +4,49 @@ import (
 	"context"
 	"hybrid-ex/service/match-svr/internal/logic"
 	"hybrid-ex/service/match-svr/internal/svc"
-
-	"github.com/zeromicro/go-zero/core/logc"
+	"maps"
 )
 
 type App struct {
 	svcCtx            *svc.ServiceContext
 	matchConsumer     *logic.MatchConsumer
 	snapshotProcessor *logic.SnapshotProcessor
+	matchEnginePool   *logic.MatchEnginePool
 }
 
 func NewApp(ctx context.Context, svcCtx *svc.ServiceContext) *App {
-	market := svcCtx.Config.Market
 	snapshotProcessor := logic.NewSnapshotProcessor(svcCtx)
-	orderBookSnapshot, err := snapshotProcessor.Restore(ctx, market)
+	matchEnginePool, err := logic.NewMatchEnginePool(ctx, svcCtx, snapshotProcessor)
 	if err != nil {
 		panic(err)
 	}
+	markets := svcCtx.Config.Markets
 	offsetsMap := make(map[string]map[int]string)
-	var orderBook *logic.OrderBook
-	if orderBookSnapshot == nil {
-		logc.Infof(ctx, "no snapshot found, create new order book")
-		orderBook = logic.NewOrderBook(market)
-	} else {
-		orderBook = orderBookSnapshot.ToOrderBook()
-		offsetsMap = orderBookSnapshot.GetOffsetSnapshotMap()
+	for _, marketConf := range markets {
+		orderBookSnapshot, err := snapshotProcessor.Restore(ctx, marketConf.Market)
+		if err != nil {
+			panic(err)
+		}
+		if orderBookSnapshot != nil {
+			// 融合 offsetsMap：同一 topic 的不同 partition 需要合并
+			marketOffsets := orderBookSnapshot.GetOffsetSnapshotMap()
+			for topic, partitions := range marketOffsets {
+				if offsetsMap[topic] == nil {
+					offsetsMap[topic] = make(map[int]string)
+				}
+				// 合并内层的 partition map
+				maps.Copy(offsetsMap[topic], partitions)
+			}
+		}
+
 	}
-	matchConsumer := logic.NewMatchConsumer(ctx, svcCtx, snapshotProcessor, orderBook, offsetsMap)
+
+	matchConsumer := logic.NewMatchConsumer(ctx, svcCtx, snapshotProcessor, matchEnginePool, offsetsMap)
 	return &App{
 		svcCtx:            svcCtx,
 		matchConsumer:     matchConsumer,
 		snapshotProcessor: snapshotProcessor,
+		matchEnginePool:   matchEnginePool,
 	}
 }
 

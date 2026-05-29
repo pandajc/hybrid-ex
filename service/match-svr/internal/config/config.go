@@ -8,5 +8,8 @@ type Config struct {
 }
 
 type MatchSvrConfig struct {
-	Market string `json:"market"`
+	Markets []MarketConfig `json:"markets"`
+}
+type MarketConfig struct {
+	Market string
 }

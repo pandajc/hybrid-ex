@@ -2,25 +2,34 @@ package logic
 
 import (
 	"hybrid-ex/common/consts"
+	"hybrid-ex/service/match-svr/internal/config"
 	"hybrid-ex/service/match-svr/internal/svc"
 
 	"github.com/shopspring/decimal"
 )
 
-type MatchLogic struct {
-	svcCtx    *svc.ServiceContext
-	orderBook *OrderBook
+type MatchEngine struct {
+	svcCtx     *svc.ServiceContext
+	orderBook  *OrderBook
+	marketConf *config.MarketConfig
 }
 
-func NewMatchLogic(svcCtx *svc.ServiceContext, orderBook *OrderBook) *MatchLogic {
-
-	return &MatchLogic{
-		svcCtx:    svcCtx,
-		orderBook: orderBook,
+func NewMatchEngine(svcCtx *svc.ServiceContext, marketConf *config.MarketConfig,
+	orderBookSnapshot *OrderBookSnapshot) *MatchEngine {
+	var orderBook *OrderBook
+	if orderBookSnapshot == nil {
+		orderBook = NewOrderBook(marketConf.Market)
+	} else {
+		orderBook = orderBookSnapshot.ToOrderBook()
+	}
+	return &MatchEngine{
+		svcCtx:     svcCtx,
+		orderBook:  orderBook,
+		marketConf: marketConf,
 	}
 }
 
-func (m *MatchLogic) match(order *Order) {
+func (m *MatchEngine) Match(order *Order) {
 	oppositeRbTree := m.orderBook.getTreeBySide(order.Side.Opposite())
 
 	for !order.IsFilled() {
@@ -68,7 +77,7 @@ func (m *MatchLogic) match(order *Order) {
 	}
 }
 
-func (m *MatchLogic) canMatch(order *Order, oppositePrice decimal.Decimal) bool {
+func (m *MatchEngine) canMatch(order *Order, oppositePrice decimal.Decimal) bool {
 	if order.Side == consts.OrderSideBid {
 		// 买单，希望卖家越便宜越好
 		return oppositePrice.Compare(order.Price) <= 0
@@ -77,7 +86,7 @@ func (m *MatchLogic) canMatch(order *Order, oppositePrice decimal.Decimal) bool 
 	}
 }
 
-func (m *MatchLogic) cancelOrder(orderID string) {
+func (m *MatchEngine) CancelOrder(orderID string) {
 	res := m.orderBook.RemoveOrder(orderID)
 	if !res {
 		// 幂等操作
