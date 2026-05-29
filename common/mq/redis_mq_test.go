@@ -9,18 +9,25 @@ import (
 	"github.com/zeromicro/go-zero/core/stores/redis"
 )
 
-func TestRedisProducer_SendMessage(t *testing.T) {
-	ctx := context.Background()
-	redisClient := redis.MustNewRedis(redis.RedisConf{
+func newClient() *redis.Redis {
+	return redis.MustNewRedis(redis.RedisConf{
 		Host:        "127.0.0.1:6379",
 		Type:        "node",
 		NonBlock:    true,
 		PingTimeout: time.Second,
 	})
-	topic := "unit_test2"
+}
 
-	producer := NewRedisProducer(redisClient, topic)
-	consumer, err := NewRedisConsumer(ctx, redisClient, topic, "testgroup")
+const topic = "unit_test2"
+const group = "testgroup"
+
+func TestRedisProducer_SendMessage(t *testing.T) {
+	ctx := context.Background()
+	redisClient := newClient()
+
+	producer := NewRedisProducer(ctx, redisClient, topic, nil)
+	// partitionStartIdMap: {0: "0"} 表示从分区 0 的 ID "0" 开始消费（从头开始）
+	consumer, err := NewRedisConsumer(ctx, redisClient, topic, group, nil, nil)
 	if err != nil {
 		t.Errorf("NewRedisConsumer err:: %v", err)
 		return
@@ -37,6 +44,35 @@ func TestRedisProducer_SendMessage(t *testing.T) {
 			time.Sleep(time.Second)
 		}
 	}()
+	go func() {
+		for range 10 {
+			msg, err := consumer.Fetch(ctx)
+			if err != nil {
+				t.Errorf("Fetch err: %v", err)
+				return
+			}
+			t.Logf("Fetch msg======= %v", msg)
+			if msg != nil {
+				consumer.Commit(ctx, msg)
+			}
+			time.Sleep(2 * time.Second)
+		}
+	}()
+	time.Sleep(25 * time.Second)
+
+}
+func TestRedisProducer_SendMessage2(t *testing.T) {
+	redisClient := newClient()
+	ctx := context.Background()
+
+	// partitionStartIdMap: {0: "0"} 表示从分区 0 的 ID "0" 开始消费（从头开始）
+	partitionStartIdMap := map[int]string{0: "1780073729799-0"}
+	consumer, err := NewRedisConsumer(ctx, redisClient, topic, group, partitionStartIdMap, nil)
+	if err != nil {
+		t.Errorf("NewRedisConsumer err:: %v", err)
+		return
+	}
+
 	go func() {
 		for range 10 {
 			msg, err := consumer.Fetch(ctx)

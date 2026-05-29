@@ -5,22 +5,36 @@ import (
 	"fmt"
 
 	"github.com/segmentio/kafka-go"
-	"github.com/zeromicro/go-queue/kq"
+
+	"github.com/zeromicro/go-zero/core/logc"
 )
 
 // ========== Producer ==========
 
 type KafkaProducer struct {
-	pusher *kq.Pusher
+	writer *kafka.Writer
 }
 
-func NewKafkaProducer(brokers []string, topic string) IProducer {
-	pusher := kq.NewPusher(brokers, topic, kq.WithSyncPush())
-	return &KafkaProducer{pusher: pusher}
+func NewKafkaProducer(brokers []string, topic string, balancer kafka.Balancer) IProducer {
+
+	writer := kafka.NewWriter(kafka.WriterConfig{
+		Brokers:      brokers,
+		Topic:        topic,
+		RequiredAcks: int(kafka.RequireAll),
+		Async:        false,
+		Balancer:     balancer,
+	})
+	return &KafkaProducer{writer: writer}
 }
 
 func (p *KafkaProducer) SendMessage(ctx context.Context, key string, value []byte) error {
-	err := p.pusher.PushWithKey(ctx, key, string(value))
+
+	msg := kafka.Message{
+		Key:   []byte(key),
+		Value: value,
+		Topic: p.writer.Topic,
+	}
+	err := p.writer.WriteMessages(ctx, msg)
 	if err != nil {
 		return err
 	}
@@ -28,32 +42,44 @@ func (p *KafkaProducer) SendMessage(ctx context.Context, key string, value []byt
 }
 
 func (p *KafkaProducer) Close() error {
-	return p.pusher.Close()
+	return p.writer.Close()
 }
 
 // ========== Consumer ==========
 
 type KafkaConsumer struct {
-	reader     *kafka.Reader
-	topic      string
-	group      string
-	pendingMsg map[string]*kafka.Message // 待提交的消息
+	reader *kafka.Reader
+	topic  string
+	group  string
 }
 
-func NewKafkaConsumer(ctx context.Context, brokers []string, topic, group string) (IConsumer, error) {
-	reader := kafka.NewReader(kafka.ReaderConfig{
-		Brokers:  brokers,
-		Topic:    topic,
-		GroupID:  group,
-		MinBytes: 10e3, // 10KB
-		MaxBytes: 10e6, // 10MB
-	})
+func NewKafkaConsumer(ctx context.Context, brokers []string,
+	topic, group string, partition int, startOffset, seekOffset int64) (IConsumer, error) {
+	readerCfg := kafka.ReaderConfig{
+		Brokers:   brokers,
+		Topic:     topic,
+		Partition: partition,
+		MinBytes:  10e3, // 10KB
+		MaxBytes:  10e6, // 10MB
+	}
+	if startOffset > 0 {
+		readerCfg.StartOffset = startOffset
+	}
+	reader := kafka.NewReader(readerCfg)
+	if seekOffset > 0 {
+		err := reader.SetOffset(seekOffset)
+		if err != nil {
+			logc.Errorf(ctx, "NewKafkaConsumer call SetOffset err: %v, seekOffset: %v, partition: %v, topic: %v",
+				err, seekOffset, partition, topic)
+			return nil, err
+		}
+		logc.Infof(ctx, "kafka topic: %v, partition: v, seek to offset %v", topic, partition, seekOffset)
+	}
 
 	return &KafkaConsumer{
-		reader:     reader,
-		topic:      topic,
-		group:      group,
-		pendingMsg: make(map[string]*kafka.Message),
+		reader: reader,
+		topic:  topic,
+		group:  group,
 	}, nil
 }
 

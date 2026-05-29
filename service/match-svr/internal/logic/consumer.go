@@ -2,8 +2,11 @@ package logic
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"hybrid-ex/common/mq"
 	"hybrid-ex/service/match-svr/internal/svc"
+	"strconv"
 
 	"github.com/zeromicro/go-zero/core/logc"
 )
@@ -11,6 +14,8 @@ import (
 type MatchConsumer struct {
 	ConsumerMetas     map[string]*ConsumerMeta
 	SnapshotProcessor *SnapshotProcessor
+	// topic -> partion -> offset
+	offsets map[string]map[int]string
 }
 
 type ConsumerMeta struct {
@@ -18,7 +23,7 @@ type ConsumerMeta struct {
 	Topic      string
 	Group      string
 	Chan       chan *mq.MqMessage
-	ProcessFuc func(*mq.MqMessage) error
+	ProcessFuc func(ctx context.Context, order *Order) error
 }
 
 const (
@@ -29,54 +34,54 @@ const (
 )
 
 func NewMatchConsumer(ctx context.Context, svcCtx *svc.ServiceContext,
-	snapshotProcessor *SnapshotProcessor) MatchConsumer {
+	snapshotProcessor *SnapshotProcessor, offsets map[string]map[int]string) MatchConsumer {
+
+	// todo 重建orderbook后，需要重新设置offset
 	return MatchConsumer{
-		ConsumerMetas:     InitConsumerMetas(ctx, svcCtx),
+		ConsumerMetas:     InitConsumerMetas(ctx, svcCtx, offsets),
 		SnapshotProcessor: snapshotProcessor,
+		offsets:           offsets,
 	}
 }
 
-func InitConsumerMetas(ctx context.Context, svcCtx *svc.ServiceContext) map[string]*ConsumerMeta {
+func InitConsumerMetas(ctx context.Context, svcCtx *svc.ServiceContext, offsets map[string]map[int]string) map[string]*ConsumerMeta {
 	groupName := ConsumerGroup
 	consumerMetas := make(map[string]*ConsumerMeta)
-	cacelOrderConsumer, err := mq.NewRedisConsumer(ctx, svcCtx.Rdb, ConsumerTopicCancel, groupName)
-	if err != nil {
-		panic(err)
-	}
-	marketOrderConsumer, err := mq.NewRedisConsumer(ctx, svcCtx.Rdb, ConsumerTopicMarket, groupName)
-	if err != nil {
-		panic(err)
-	}
-	limitOrderConsumer, err := mq.NewRedisConsumer(ctx, svcCtx.Rdb, ConsumerTopicLimit, groupName)
-	if err != nil {
-		panic(err)
-	}
-	consumerMetas[ConsumerTopicCancel] = &ConsumerMeta{
-		Consumer: cacelOrderConsumer,
-		Topic:    ConsumerTopicCancel,
-		Group:    groupName,
-		Chan:     make(chan *mq.MqMessage, 100),
-		ProcessFuc: func(msg *mq.MqMessage) error {
+	balancer := &mq.MarketKeyRedisStreamBalancer{}
+
+	// 定义所有 topic 及其处理函数
+	topicConfigs := []struct {
+		topic       string
+		processFunc func(ctx context.Context, order *Order) error
+	}{
+		{ConsumerTopicCancel, func(ctx context.Context, order *Order) error {
 			return nil
-		},
-	}
-	consumerMetas[ConsumerTopicMarket] = &ConsumerMeta{
-		Consumer: marketOrderConsumer,
-		Topic:    ConsumerTopicMarket,
-		Group:    groupName,
-		Chan:     make(chan *mq.MqMessage, 100),
-		ProcessFuc: func(msg *mq.MqMessage) error {
+		}},
+		{ConsumerTopicMarket, func(ctx context.Context, order *Order) error {
 			return nil
-		},
-	}
-	consumerMetas[ConsumerTopicLimit] = &ConsumerMeta{
-		Consumer: limitOrderConsumer,
-		Topic:    ConsumerTopicLimit,
-		Group:    groupName,
-		Chan:     make(chan *mq.MqMessage, 100),
-		ProcessFuc: func(msg *mq.MqMessage) error {
+		}},
+		{ConsumerTopicLimit, func(ctx context.Context, order *Order) error {
 			return nil
-		},
+		}},
+	}
+
+	for _, config := range topicConfigs {
+		partitionOffsets, ok := offsets[config.topic]
+		if !ok {
+			panic(fmt.Errorf("topic %v has no partition offset map", config.topic))
+		}
+		consumer, err := mq.NewRedisConsumer(ctx, svcCtx.Rdb, config.topic, groupName,
+			partitionOffsets, balancer)
+		if err != nil {
+			panic(err)
+		}
+		consumerMetas[config.topic] = &ConsumerMeta{
+			Consumer:   consumer,
+			Topic:      config.topic,
+			Group:      groupName,
+			Chan:       make(chan *mq.MqMessage, 100),
+			ProcessFuc: config.processFunc,
+		}
 	}
 	return consumerMetas
 }
@@ -90,6 +95,10 @@ func (c *MatchConsumer) Start(ctx context.Context) {
 				msg, err := cm.Consumer.Fetch(ctx)
 				if err != nil {
 					logc.Errorf(ctx, "Consumer %s Fetch err: %v", cm.Topic, err)
+					continue
+				}
+				if msg == nil {
+					logc.Debugf(ctx, "Consumer %s Fetch msg is nil, continue loop")
 					continue
 				}
 				logc.Debugf(ctx, "Consumer %s Fetch msg %v adding to chan", cm.Topic, msg)
@@ -113,25 +122,23 @@ func (c *MatchConsumer) process(ctx context.Context) {
 	marketCh := marketConsumerMeta.Chan
 	limitCh := limitConsumerMeta.Chan
 	snapshotPersistSignalChan := c.SnapshotProcessor.SnapshotPersistSignalChan
-	cancelProcessFuc := cancelConsumerMeta.ProcessFuc
-	marketProcessFuc := marketConsumerMeta.ProcessFuc
-	limitProcessFuc := limitConsumerMeta.ProcessFuc
+
 	for {
 		select {
-		case cancelOrder := <-cancelCh:
-			logc.Debugf(ctx, "cancel order in case a ==== %v", cancelOrder)
-			cancelProcessFuc(cancelOrder)
+		case cancelOrderMsg := <-cancelCh:
+			logc.Debugf(ctx, "cancel order in case a ==== %v", cancelOrderMsg)
+			c.processMsg(ctx, cancelOrderMsg)
 		case <-snapshotPersistSignalChan:
 			logc.Debugf(ctx, "snapshot signal in case a ==== ")
 			// todo
 			c.SnapshotProcessor.PersistOrderBook(ctx, nil, nil)
-		case marketOrder := <-marketCh:
+		case marketOrderMsg := <-marketCh:
 		priorityCancel1:
 			for {
 				select {
-				case cancelOrder := <-cancelCh:
-					logc.Debugf(ctx, "cancel order in case b ==== %v", cancelOrder)
-					cancelProcessFuc(cancelOrder)
+				case cancelOrderMsg := <-cancelCh:
+					logc.Debugf(ctx, "cancel order in case b ==== %v", cancelOrderMsg)
+					c.processMsg(ctx, cancelOrderMsg)
 				case <-snapshotPersistSignalChan:
 					logc.Debugf(ctx, "snapshot signal in case b ==== ")
 					// todo
@@ -140,17 +147,17 @@ func (c *MatchConsumer) process(ctx context.Context) {
 					break priorityCancel1
 				}
 			}
-			logc.Debugf(ctx, "market order in case b ==== %v", marketOrder)
-			marketProcessFuc(marketOrder)
-		case limitOrder := <-limitCh:
+			logc.Debugf(ctx, "market order in case b ==== %v", marketOrderMsg)
+			c.processMsg(ctx, marketOrderMsg)
+		case limitOrderMsg := <-limitCh:
 		priorityMarket2:
 			for {
 			priorityCancel2:
 				for {
 					select {
-					case cancelOrder := <-cancelCh:
-						logc.Debugf(ctx, "cancel order in case c ==== %v", cancelOrder)
-						cancelProcessFuc(cancelOrder)
+					case cancelOrderMsg := <-cancelCh:
+						logc.Debugf(ctx, "cancel order in case c ==== %v", cancelOrderMsg)
+						c.processMsg(ctx, cancelOrderMsg)
 					case <-snapshotPersistSignalChan:
 						logc.Debugf(ctx, "snapshot signal in case b ==== ")
 						// todo
@@ -160,15 +167,73 @@ func (c *MatchConsumer) process(ctx context.Context) {
 					}
 				}
 				select {
-				case marketOrder := <-marketCh:
-					logc.Debugf(ctx, "market order in case c ==== %v", marketOrder)
-					marketProcessFuc(marketOrder)
+				case marketOrderMsg := <-marketCh:
+					logc.Debugf(ctx, "market order in case c ==== %v", marketOrderMsg)
+					c.processMsg(ctx, marketOrderMsg)
 				default:
 					break priorityMarket2
 				}
 			}
-			logc.Debugf(ctx, "limit order in case c ==== %v", limitOrder)
-			limitProcessFuc(limitOrder)
+			logc.Debugf(ctx, "limit order in case c ==== %v", limitOrderMsg)
+			c.processMsg(ctx, limitOrderMsg)
 		}
 	}
+}
+
+func (c *MatchConsumer) processMsg(ctx context.Context, msg *mq.MqMessage) error {
+	meta, ok := c.ConsumerMetas[msg.Topic]
+	if !ok {
+		logc.Errorf(ctx, "topic %s has no ConsumerMeta", msg.Topic)
+		return nil
+	}
+	consumer := meta.Consumer
+	order, err := c.parseMqMsg(ctx, msg)
+	if err != nil {
+		return err
+	}
+	logc.Infof(ctx, "parse msg get order: %v", order)
+	err = meta.ProcessFuc(ctx, order)
+	if err != nil {
+		logc.Errorf(ctx, "ProcessFuc err: %v, order: %v", err, order)
+		return err
+	}
+	err = c.commitMsg(ctx, consumer, msg)
+	if err != nil {
+		return err
+	}
+	c.updateOffset(msg)
+	return nil
+}
+
+func (c *MatchConsumer) parseMqMsg(ctx context.Context, msg *mq.MqMessage) (*Order, error) {
+	order := &Order{}
+	err := json.Unmarshal(msg.Value, order)
+	if err != nil {
+		logc.Errorf(ctx, "parseMqMsg err: %v, msg: %v", err, msg)
+		return nil, err
+	}
+	return order, nil
+}
+
+func (c *MatchConsumer) updateOffset(msg *mq.MqMessage) {
+	_, ok := c.offsets[msg.Topic]
+	if !ok {
+		c.offsets[msg.Topic] = make(map[int]string)
+	}
+	offset := ""
+	if len(msg.ID) > 0 {
+		offset = msg.ID
+	} else {
+		offset = strconv.FormatInt(msg.Offset, 10)
+	}
+	c.offsets[msg.Topic][msg.Partition] = offset
+}
+
+func (c *MatchConsumer) commitMsg(ctx context.Context, consumer mq.IConsumer, msg *mq.MqMessage) error {
+	err := consumer.Commit(ctx, msg)
+	if err != nil {
+		logc.Errorf(ctx, "commitMsg err: %v, topic: %s, partition: %d, offset: %d",
+			err, msg.Topic, msg.Partition, msg.Offset)
+	}
+	return err
 }

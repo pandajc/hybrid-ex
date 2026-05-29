@@ -17,8 +17,6 @@ type SnapshotProcessor struct {
 }
 
 func NewSnapshotProcessor(svcCtx *svc.ServiceContext) *SnapshotProcessor {
-	// trae 没有反应
-	//
 	return &SnapshotProcessor{
 		svcCtx: svcCtx,
 	}
@@ -27,6 +25,7 @@ func NewSnapshotProcessor(svcCtx *svc.ServiceContext) *SnapshotProcessor {
 func (sp *SnapshotProcessor) Start() {
 	sp.ticker = time.NewTicker(time.Second * 10)
 	for range sp.ticker.C {
+		// 触发信号，放到chan里，和下单 取消订单 竞争，保持单线程操作订单簿
 		sp.SnapshotPersistSignalChan <- struct{}{}
 	}
 }
@@ -62,7 +61,7 @@ func (sp *SnapshotProcessor) buildSnapshotKey(market string) string {
 	return fmt.Sprintf("last_snapshot:%s", market)
 }
 
-func (sp *SnapshotProcessor) Restore(ctx context.Context, market string) (*OrderBook, error) {
+func (sp *SnapshotProcessor) Restore(ctx context.Context, market string) (*OrderBookSnapshot, error) {
 	rdb := sp.svcCtx.Rdb
 	key := sp.buildSnapshotKey(market)
 	len, err := rdb.Llen(key)
@@ -85,6 +84,5 @@ func (sp *SnapshotProcessor) Restore(ctx context.Context, market string) (*Order
 		logc.Errorf(ctx, "Restore json.Unmarshal err: %v", err)
 		return nil, err
 	}
-	orderBook := orderBookSnapshort.ToOrderBook()
-	return orderBook, nil
+	return orderBookSnapshort, nil
 }

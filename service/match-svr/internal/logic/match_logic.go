@@ -19,6 +19,7 @@ func NewMatchLogic(svcCtx *svc.ServiceContext, orderBook *OrderBook) *MatchLogic
 		orderBook: orderBook,
 	}
 }
+
 func (m *MatchLogic) match(order *Order) {
 	oppositeRbTree := m.orderBook.getTreeBySide(order.Side.Opposite())
 
