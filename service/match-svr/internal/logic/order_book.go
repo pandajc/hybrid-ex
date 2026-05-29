@@ -44,7 +44,7 @@ func (o *Order) IsFilled() bool {
 type OrderRbTree = rbtree.RbTree[decimal.Decimal, *PriceLevelOrderList]
 
 type OrderBook struct {
-	Market string
+	market string
 	bids   *OrderRbTree // 买盘 (降序：高价优先)
 	asks   *OrderRbTree // 卖盘 (升序：低价优先)
 
@@ -53,8 +53,9 @@ type OrderBook struct {
 	Sequence     int64 `json:"sequence"`
 }
 
-func NewOrderBook() *OrderBook {
+func NewOrderBook(market string) *OrderBook {
 	return &OrderBook{
+		market:       market,
 		bids:         newOrderTree(true),
 		asks:         newOrderTree(false),
 		orderNodeMap: make(map[string]*bidlist.Node[*Order]),
@@ -228,20 +229,8 @@ func (ob *OrderBook) Spread() decimal.Decimal {
 	return bestAsk.Sub(bestBid)
 }
 
-func (ob *OrderBook) CreateOrderBookSnapshot(offsets map[string]string) *OrderBookSnapshot {
-	ss := &OrderBookSnapshot{
-		Market:    ob.Market,
-		Timestamp: time.Now().UnixNano(),
-		MqOffsets: offsets,
-		Bids:      ob.rbTree2Slice(ob.bids),
-		Asks:      ob.rbTree2Slice(ob.asks),
-		Sequence:  ob.Sequence,
-	}
-	return ss
-}
-
-func (ob *OrderBook) rbTree2Slice(rbTree *OrderRbTree) []*PriceLevelOrderListSnapshot {
-	var snapshots []*PriceLevelOrderListSnapshot
+func (ob *OrderBook) rbTree2Slice(rbTree *OrderRbTree) []PriceLevelOrderListSnapshot {
+	var snapshots []PriceLevelOrderListSnapshot
 	rbTree.Traversal(func(price decimal.Decimal, value *PriceLevelOrderList) bool {
 		if value == nil {
 			return false
@@ -255,7 +244,7 @@ func (ob *OrderBook) rbTree2Slice(rbTree *OrderRbTree) []*PriceLevelOrderListSna
 			orders = append(orders, newOrder)
 			return true
 		})
-		pl := &PriceLevelOrderListSnapshot{
+		pl := PriceLevelOrderListSnapshot{
 			Price:  price,
 			Orders: orders,
 		}
@@ -266,13 +255,23 @@ func (ob *OrderBook) rbTree2Slice(rbTree *OrderRbTree) []*PriceLevelOrderListSna
 }
 
 type OrderBookSnapshot struct {
-	Market    string                         `json:"market"`
-	Timestamp int64                          `json:"timestamp"`
-	MqOffsets map[string]string              `json:"mq_offsets"` // topic:partition -> offset
-	Bids      []*PriceLevelOrderListSnapshot `json:"bids"`
-	Asks      []*PriceLevelOrderListSnapshot `json:"asks"`
-	Sequence  int64                          `json:"sequence"`
-	Checksum  string                         `json:"checksum"`
+	Market    string                        `json:"market"`
+	Timestamp int64                         `json:"timestamp"`
+	Offsets   []OffsetSnapshot              `json:"offsets"`
+	Bids      []PriceLevelOrderListSnapshot `json:"bids"`
+	Asks      []PriceLevelOrderListSnapshot `json:"asks"`
+	Sequence  int64                         `json:"sequence"`
+	Checksum  string                        `json:"checksum"`
+}
+
+type OffsetSnapshot struct {
+	Topic   string            `json:"topic"`
+	Offsets []PartitionOffset `json:"offsets"`
+}
+
+type PartitionOffset struct {
+	Partition int    `json:"partition"`
+	Offset    string `json:"offset"`
 }
 
 type PriceLevelOrderListSnapshot struct {
@@ -280,8 +279,50 @@ type PriceLevelOrderListSnapshot struct {
 	Orders []*Order        `json:"orders"`
 }
 
+func (ob *OrderBook) CreateOrderBookSnapshot(offsets map[string]map[int]string) *OrderBookSnapshot {
+	ss := &OrderBookSnapshot{
+		Market:    ob.market,
+		Timestamp: time.Now().UnixNano(),
+		Bids:      ob.rbTree2Slice(ob.bids),
+		Asks:      ob.rbTree2Slice(ob.asks),
+		Sequence:  ob.Sequence,
+	}
+	ss.setOffsetSnapshot(offsets)
+	return ss
+}
+
+func (ob *OrderBookSnapshot) setOffsetSnapshot(m map[string]map[int]string) []OffsetSnapshot {
+	var offsetSnaps []OffsetSnapshot
+	for topic, offsets := range m {
+		offsetSnap := OffsetSnapshot{
+			Topic:   topic,
+			Offsets: make([]PartitionOffset, len(offsets)),
+		}
+		for partition, offset := range offsets {
+			offsetSnap.Offsets = append(offsetSnap.Offsets, PartitionOffset{
+				Partition: partition,
+				Offset:    offset,
+			})
+		}
+		offsetSnaps = append(offsetSnaps, offsetSnap)
+	}
+	return offsetSnaps
+}
+
+func (ob *OrderBookSnapshot) GetOffsetSnapshotMap() map[string]map[int]string {
+	m := make(map[string]map[int]string)
+	for _, pos := range ob.Offsets {
+		poMap := make(map[int]string)
+		for _, po := range pos.Offsets {
+			poMap[po.Partition] = po.Offset
+		}
+		m[pos.Topic] = poMap
+	}
+	return m
+}
+
 func (os *OrderBookSnapshot) ToOrderBook() *OrderBook {
-	orderBook := NewOrderBook()
+	orderBook := NewOrderBook(os.Market)
 
 	for _, level := range os.Bids {
 		for _, o := range level.Orders {
@@ -296,7 +337,7 @@ func (os *OrderBookSnapshot) ToOrderBook() *OrderBook {
 		}
 	}
 
-	orderBook.Market = os.Market
+	orderBook.market = os.Market
 	orderBook.Sequence = os.Sequence
 
 	return orderBook

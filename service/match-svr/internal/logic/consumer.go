@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"hybrid-ex/common/consts"
 	"hybrid-ex/common/mq"
 	"hybrid-ex/service/match-svr/internal/svc"
 	"strconv"
@@ -11,11 +12,16 @@ import (
 	"github.com/zeromicro/go-zero/core/logc"
 )
 
+const (
+	ConsumerGroup = "match_consumer"
+)
+
 type MatchConsumer struct {
 	ConsumerMetas     map[string]*ConsumerMeta
 	SnapshotProcessor *SnapshotProcessor
 	// topic -> partion -> offset
-	offsets map[string]map[int]string
+	offsets   map[string]map[int]string
+	orderBook *OrderBook
 }
 
 type ConsumerMeta struct {
@@ -26,50 +32,60 @@ type ConsumerMeta struct {
 	ProcessFuc func(ctx context.Context, order *Order) error
 }
 
-const (
-	ConsumerGroup       = "match_consumer"
-	ConsumerTopicCancel = "cancel_order"
-	ConsumerTopicLimit  = "limit_order"
-	ConsumerTopicMarket = "market_order"
-)
+func NewMatchConsumer(ctx context.Context,
+	svcCtx *svc.ServiceContext,
+	snapshotProcessor *SnapshotProcessor,
+	orderBook *OrderBook,
+	offsets map[string]map[int]string) *MatchConsumer {
 
-func NewMatchConsumer(ctx context.Context, svcCtx *svc.ServiceContext,
-	snapshotProcessor *SnapshotProcessor, offsets map[string]map[int]string) MatchConsumer {
-
-	// todo 重建orderbook后，需要重新设置offset
-	return MatchConsumer{
-		ConsumerMetas:     InitConsumerMetas(ctx, svcCtx, offsets),
+	topics := consts.MatchOrderTopics
+	offsets = checkAndFillOffsetsMap(topics, svcCtx.Config.Market, offsets)
+	metas := initConsumerMetas(ctx, svcCtx, offsets)
+	return &MatchConsumer{
+		ConsumerMetas:     metas,
 		SnapshotProcessor: snapshotProcessor,
 		offsets:           offsets,
+		orderBook:         orderBook,
 	}
 }
 
-func InitConsumerMetas(ctx context.Context, svcCtx *svc.ServiceContext, offsets map[string]map[int]string) map[string]*ConsumerMeta {
+func checkAndFillOffsetsMap(topics []string, market string, offsets map[string]map[int]string) map[string]map[int]string {
+	for _, topic := range topics {
+		partitionOffsets := offsets[topic]
+		if len(partitionOffsets) == 0 {
+			partition, ok := mq.GetPartitionByMarket(market)
+			if !ok {
+				panic(fmt.Errorf("market %v has no market partition map", market))
+			}
+			partitionOffsets = map[int]string{partition: "0"}
+		}
+		offsets[topic] = partitionOffsets
+	}
+	return offsets
+}
+
+func initConsumerMetas(ctx context.Context, svcCtx *svc.ServiceContext, offsets map[string]map[int]string) map[string]*ConsumerMeta {
 	groupName := ConsumerGroup
 	consumerMetas := make(map[string]*ConsumerMeta)
 	balancer := &mq.MarketKeyRedisStreamBalancer{}
 
-	// 定义所有 topic 及其处理函数
 	topicConfigs := []struct {
 		topic       string
 		processFunc func(ctx context.Context, order *Order) error
 	}{
-		{ConsumerTopicCancel, func(ctx context.Context, order *Order) error {
+		{consts.TopicOrderCancel, func(ctx context.Context, order *Order) error {
 			return nil
 		}},
-		{ConsumerTopicMarket, func(ctx context.Context, order *Order) error {
+		{consts.TopicOrderMarket, func(ctx context.Context, order *Order) error {
 			return nil
 		}},
-		{ConsumerTopicLimit, func(ctx context.Context, order *Order) error {
+		{consts.TopicOrderLimit, func(ctx context.Context, order *Order) error {
 			return nil
 		}},
 	}
 
 	for _, config := range topicConfigs {
-		partitionOffsets, ok := offsets[config.topic]
-		if !ok {
-			panic(fmt.Errorf("topic %v has no partition offset map", config.topic))
-		}
+		partitionOffsets := offsets[config.topic]
 		consumer, err := mq.NewRedisConsumer(ctx, svcCtx.Rdb, config.topic, groupName,
 			partitionOffsets, balancer)
 		if err != nil {
@@ -115,9 +131,9 @@ func (c *MatchConsumer) Start(ctx context.Context) {
 
 func (c *MatchConsumer) process(ctx context.Context) {
 	logc.Infof(ctx, "Starting process...")
-	cancelConsumerMeta := c.ConsumerMetas[ConsumerTopicCancel]
-	marketConsumerMeta := c.ConsumerMetas[ConsumerTopicMarket]
-	limitConsumerMeta := c.ConsumerMetas[ConsumerTopicLimit]
+	cancelConsumerMeta := c.ConsumerMetas[consts.TopicOrderCancel]
+	marketConsumerMeta := c.ConsumerMetas[consts.TopicOrderMarket]
+	limitConsumerMeta := c.ConsumerMetas[consts.TopicOrderLimit]
 	cancelCh := cancelConsumerMeta.Chan
 	marketCh := marketConsumerMeta.Chan
 	limitCh := limitConsumerMeta.Chan
@@ -130,8 +146,7 @@ func (c *MatchConsumer) process(ctx context.Context) {
 			c.processMsg(ctx, cancelOrderMsg)
 		case <-snapshotPersistSignalChan:
 			logc.Debugf(ctx, "snapshot signal in case a ==== ")
-			// todo
-			c.SnapshotProcessor.PersistOrderBook(ctx, nil, nil)
+			c.SnapshotProcessor.PersistOrderBook(ctx, c.orderBook, c.offsets)
 		case marketOrderMsg := <-marketCh:
 		priorityCancel1:
 			for {
@@ -141,8 +156,7 @@ func (c *MatchConsumer) process(ctx context.Context) {
 					c.processMsg(ctx, cancelOrderMsg)
 				case <-snapshotPersistSignalChan:
 					logc.Debugf(ctx, "snapshot signal in case b ==== ")
-					// todo
-					c.SnapshotProcessor.PersistOrderBook(ctx, nil, nil)
+					c.SnapshotProcessor.PersistOrderBook(ctx, c.orderBook, c.offsets)
 				default:
 					break priorityCancel1
 				}
@@ -161,7 +175,7 @@ func (c *MatchConsumer) process(ctx context.Context) {
 					case <-snapshotPersistSignalChan:
 						logc.Debugf(ctx, "snapshot signal in case b ==== ")
 						// todo
-						c.SnapshotProcessor.PersistOrderBook(ctx, nil, nil)
+						c.SnapshotProcessor.PersistOrderBook(ctx, c.orderBook, c.offsets)
 					default:
 						break priorityCancel2
 					}

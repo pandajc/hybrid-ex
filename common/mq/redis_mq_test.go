@@ -26,7 +26,6 @@ func TestRedisProducer_SendMessage(t *testing.T) {
 	redisClient := newClient()
 
 	producer := NewRedisProducer(ctx, redisClient, topic, nil)
-	// partitionStartIdMap: {0: "0"} 表示从分区 0 的 ID "0" 开始消费（从头开始）
 	consumer, err := NewRedisConsumer(ctx, redisClient, topic, group, nil, nil)
 	if err != nil {
 		t.Errorf("NewRedisConsumer err:: %v", err)
@@ -40,7 +39,6 @@ func TestRedisProducer_SendMessage(t *testing.T) {
 				t.Errorf("SendMessage err: %v", err)
 			}
 			t.Logf("send========%v", value)
-			// sleep sleep sleep TRAE
 			time.Sleep(time.Second)
 		}
 	}()
@@ -65,7 +63,7 @@ func TestRedisProducer_SendMessage2(t *testing.T) {
 	redisClient := newClient()
 	ctx := context.Background()
 
-	// partitionStartIdMap: {0: "0"} 表示从分区 0 的 ID "0" 开始消费（从头开始）
+	// partitionStartIdMap: {0: "1780073729799-0"} 表示从分区 0 的 ID "1780073729799-0" 之后消费，不包括这个id
 	partitionStartIdMap := map[int]string{0: "1780073729799-0"}
 	consumer, err := NewRedisConsumer(ctx, redisClient, topic, group, partitionStartIdMap, nil)
 	if err != nil {

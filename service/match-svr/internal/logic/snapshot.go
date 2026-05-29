@@ -35,7 +35,7 @@ func (sp *SnapshotProcessor) Stop() {
 }
 
 func (sp *SnapshotProcessor) PersistOrderBook(ctx context.Context, orderBook *OrderBook,
-	offsets map[string]string) {
+	offsets map[string]map[int]string) {
 	obSnapshot := orderBook.CreateOrderBookSnapshot(offsets)
 	rdb := sp.svcCtx.Rdb
 	key := sp.buildSnapshotKey(obSnapshot.Market)
