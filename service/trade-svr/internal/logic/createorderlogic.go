@@ -1,0 +1,230 @@
+package logic
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"hybrid-ex/common/consts"
+	"hybrid-ex/common/lua"
+	"hybrid-ex/service/trade-svr/internal/svc"
+	"hybrid-ex/service/trade-svr/trade_svr"
+
+	"github.com/shopspring/decimal"
+	"github.com/zeromicro/go-zero/core/logc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+)
+
+// Order 订单 JSON schema，与 match-svr 的 logic.Order 保持一致（内部包无法直接引用），
+// 撮合引擎按此结构反序列化
+type Order struct {
+	OrderID      string           `json:"order_id"`      // 订单 ID
+	Wallet       string           `json:"wallet"`        // 钱包地址
+	Market       string           `json:"market"`        // 交易对 (如 BTC-USDC)
+	Side         consts.OrderSide `json:"side"`          // 买/卖
+	Type         consts.OrderType `json:"type"`          // 订单类型
+	Price        decimal.Decimal  `json:"price"`         // 价格（市价单为 0）
+	Amount       decimal.Decimal  `json:"amount"`        // 原始数量
+	RemainAmount decimal.Decimal  `json:"remain_amount"` // 剩余数量
+	Timestamp    int64            `json:"timestamp"`     // 纳秒
+	Sequence     int64            `json:"sequence"`      // 消息序列号（用于幂等性检查，由 outbox relay 分配，todo）
+}
+
+type CreateOrderLogic struct {
+	ctx    context.Context
+	svcCtx *svc.ServiceContext
+}
+
+func NewCreateOrderLogic(ctx context.Context, svcCtx *svc.ServiceContext) *CreateOrderLogic {
+	return &CreateOrderLogic{
+		ctx:    ctx,
+		svcCtx: svcCtx,
+	}
+}
+
+func (l *CreateOrderLogic) CreateOrder(in *trade_svr.CreateOrderRequest) (*trade_svr.CreateOrderResponse, error) {
+	wallet, err := walletFromContext(l.ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateCreateOrder(in); err != nil {
+		return nil, err
+	}
+
+	amount, err := parseDecimal(in.Amount, "amount")
+	if err != nil {
+		return nil, err
+	}
+	base, quote, err := splitMarket(in.Market)
+	if err != nil {
+		return nil, err
+	}
+
+	side := sideCode(in.Side)
+	orderType := typeCode(in.Type)
+
+	// limit 单必须有正价格（撮合与冻结计算都依赖）
+	var price decimal.Decimal
+	if orderType == consts.OrderTypeLimit {
+		if price, err = parseDecimal(in.Price, "price"); err != nil {
+			return nil, err
+		}
+	}
+
+	// 冻结的 token 与数量：
+	// 卖单冻结 base，数量 = amount；
+	// 买单冻结 quote：limit 为 price*amount，market 的 amount 视为 quote 支出总额
+	var freezeToken string
+	var freezeAmount decimal.Decimal
+	if side == consts.OrderSideAsk {
+		freezeToken = base
+		freezeAmount = amount
+	} else {
+		freezeToken = quote
+		if orderType == consts.OrderTypeLimit {
+			freezeAmount = price.Mul(amount)
+		} else {
+			freezeAmount = amount
+		}
+	}
+
+	// todo: 签名校验（wallet 应由 signature 恢复并比对）、expire_at 过期检查
+	orderJSON, err := json.Marshal(Order{
+		OrderID:      in.OrderId,
+		Wallet:       wallet,
+		Market:       in.Market,
+		Side:         side,
+		Type:         orderType,
+		Price:        price,
+		Amount:       amount,
+		RemainAmount: amount,
+		Timestamp:    time.Now().UnixNano(),
+		Sequence:     0, // 由 outbox relay 分配
+	})
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "marshal order: %v", err)
+	}
+
+	// 调用 Redis Function create_order：防重放校验、冻结余额（先 settled 后 pending）、
+	// 写订单冻结记录与订单记录、RPUSH outbox pending list 投递撮合
+	err = lua.CreateOrder(l.ctx, l.svcCtx.Rdb,
+		fmt.Sprintf(consts.RedisKeyBalance, wallet, freezeToken),
+		fmt.Sprintf(consts.RedisKeyOrderFreeze, wallet, in.OrderId),
+		fmt.Sprintf(consts.RedisKeyNonce, wallet, strconv.FormatUint(in.Nonce, 10)),
+		fmt.Sprintf(consts.RedisKeyOrder, wallet, in.OrderId),
+		consts.RedisKeyOutboxPending,
+		fmt.Sprintf(consts.RedisKeyUserPending, wallet),
+		consts.RedisKeyGlobalPending,
+		fmt.Sprintf(consts.RedisKeyUserOpenOrders, wallet),
+		lua.CreateOrderParams{
+			Wallet:             wallet,
+			Token:              freezeToken,
+			Amount:             freezeAmount,
+			OrderID:            in.OrderId,
+			FromSettled:        l.svcCtx.Config.Trade.FromSettled,
+			OrderJSON:          string(orderJSON),
+			ShardID:            l.svcCtx.Config.Trade.ShardID,
+			NonceTTL:           l.svcCtx.Config.Trade.NonceTTL,
+			UserPendingLimit:   decimal.Zero, // Lua 侧限额 TODO，先不限制
+			GlobalPendingLimit: decimal.Zero,
+			MaxOpenOrders:      0,
+		})
+	if err != nil {
+		// nonce 重复返回 {ok='duplicate'}，已是成功路径：幂等重试不重复冻结
+		if errors.Is(err, lua.ErrInsufficientBalance) {
+			return nil, status.Error(codes.FailedPrecondition, "insufficient balance")
+		}
+		return nil, status.Errorf(codes.Internal, "create order: %v", err)
+	}
+
+	logc.Infof(l.ctx, "order created, wallet: %v, orderId: %v, market: %v, freezeToken: %v, freezeAmount: %v",
+		wallet, in.OrderId, in.Market, freezeToken, freezeAmount.String())
+
+	return &trade_svr.CreateOrderResponse{
+		OrderId: in.OrderId,
+		Status:  "PENDING",
+	}, nil
+}
+
+// walletFromContext 从 gRPC metadata 中获取钱包地址，对应 API 层从 context 中获取
+func walletFromContext(ctx context.Context) (string, error) {
+	md, ok := metadata.FromIncomingContext(ctx)
+	if !ok {
+		return "", status.Error(codes.Unauthenticated, "missing metadata")
+	}
+	vals := md.Get("wallet")
+	if len(vals) == 0 || vals[0] == "" {
+		return "", status.Error(codes.Unauthenticated, "wallet not found in context")
+	}
+	return vals[0], nil
+}
+
+// validateCreateOrder 对应 CreateOrderRequest 的 binding 校验规则
+func validateCreateOrder(in *trade_svr.CreateOrderRequest) error {
+	if in.OrderId == "" {
+		return status.Error(codes.InvalidArgument, "order_id is required")
+	}
+	if in.Market == "" {
+		return status.Error(codes.InvalidArgument, "market is required")
+	}
+	if in.Side != "buy" && in.Side != "sell" {
+		return status.Errorf(codes.InvalidArgument, "side must be one of [buy sell], got %q", in.Side)
+	}
+	if in.Type != "limit" && in.Type != "market" {
+		return status.Errorf(codes.InvalidArgument, "type must be one of [limit market], got %q", in.Type)
+	}
+	if in.Amount == "" {
+		return status.Error(codes.InvalidArgument, "amount is required")
+	}
+	if in.Nonce == 0 {
+		return status.Error(codes.InvalidArgument, "nonce is required")
+	}
+	if in.Signature == "" {
+		return status.Error(codes.InvalidArgument, "signature is required")
+	}
+	return nil
+}
+
+// parseDecimal 解析十进制数量，必须为正数
+func parseDecimal(s, name string) (decimal.Decimal, error) {
+	d, err := decimal.NewFromString(s)
+	if err != nil {
+		return decimal.Decimal{}, status.Errorf(codes.InvalidArgument, "invalid %s %q: %v", name, s, err)
+	}
+	if d.Sign() <= 0 {
+		return decimal.Decimal{}, status.Errorf(codes.InvalidArgument, "%s must be positive, got %s", name, s)
+	}
+	return d, nil
+}
+
+// splitMarket 拆分交易对为 base/quote token，格式 BASE-QUOTE（如 BTC-USDC）
+func splitMarket(market string) (base, quote string, err error) {
+	parts := strings.Split(market, "-")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return "", "", status.Errorf(codes.InvalidArgument,
+			"invalid market %q, expect BASE-QUOTE e.g. BTC-USDC", market)
+	}
+	return parts[0], parts[1], nil
+}
+
+// sideCode 映射到 match 引擎的订单方向
+func sideCode(s string) consts.OrderSide {
+	if s == "buy" {
+		return consts.OrderSideBid
+	}
+	return consts.OrderSideAsk
+}
+
+// typeCode 映射到 match 引擎的订单类型
+func typeCode(t string) consts.OrderType {
+	if t == "limit" {
+		return consts.OrderTypeLimit
+	}
+	return consts.OrderTypeMarket
+}

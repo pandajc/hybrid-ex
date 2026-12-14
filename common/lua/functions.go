@@ -43,6 +43,9 @@ type InsufficientBalanceError struct {
 }
 
 func (e *InsufficientBalanceError) Error() string {
+	if e.Field == "" {
+		return "insufficient balance"
+	}
 	return "insufficient balance for " + e.Field
 }
 
@@ -67,39 +70,62 @@ func LoadZero(ctx context.Context, rdb *zeroredis.Redis) error {
 }
 
 // TransferFieldBalance 在单个余额 hash 内做多笔字段间转账，先全部校验再全部执行。
-// keys = [余额key]；args = from1, to1, amount1, ..., fromN, toN, amountN, updated_at，
-// 与 ex.lua 中 fcall_transfer_field_balance 的约定一致。
-func TransferFieldBalance(ctx context.Context, rdb red.Cmdable, key string, transfers ...Transfer) error {
-	err := rdb.FCall(ctx, FuncTransferFieldBalance, []string{key}, transferArgs(transfers)...).Err()
-	return mapTransferErr(err)
+// keys = [余额key]；args = from1, to1, amount1, ..., fromN, toN, amountN, updated_at, idempotency_key, idempotency_ttl，
+// 与 ex.lua 中 transfer_field_balance 的约定一致。
+// 幂等键命中（此前已执行过）时返回 nil，不会重复变更余额。
+func TransferFieldBalance(ctx context.Context, rdb red.Cmdable, key, idemKey string, idemTTL time.Duration, transfers ...Transfer) error {
+	if err := validateIdem(idemKey, idemTTL); err != nil {
+		return err
+	}
+	_, err := rdb.FCall(ctx, FuncTransferFieldBalance, []string{key}, transferArgs(transfers, idemKey, idemTTL)...).Result()
+	return mapTransferResult(err)
 }
 
 // TransferFieldBalanceZero 同 TransferFieldBalance，go-zero redis 客户端。
 // FCALL 的 numkeys 固定为 1（只操作一个余额 key）。
-func TransferFieldBalanceZero(ctx context.Context, rdb *zeroredis.Redis, key string, transfers ...Transfer) error {
-	args := append([]any{"fcall", FuncTransferFieldBalance, 1, key}, transferArgs(transfers)...)
+func TransferFieldBalanceZero(ctx context.Context, rdb *zeroredis.Redis, key, idemKey string, idemTTL time.Duration, transfers ...Transfer) error {
+	if err := validateIdem(idemKey, idemTTL); err != nil {
+		return err
+	}
+	args := append([]any{"fcall", FuncTransferFieldBalance, 1, key}, transferArgs(transfers, idemKey, idemTTL)...)
 	_, err := rdb.DoCtx(ctx, args...)
-	return mapTransferErr(err)
+	return mapTransferResult(err)
 }
 
-// transferArgs 组装 args = from1, to1, amount1, ..., fromN, toN, amountN, updated_at，
+// transferArgs 组装 args = from1, to1, amount1, ..., fromN, toN, amountN, updated_at, idempotency_key, idempotency_ttl(ms)，
 // updated_at 在此处自动生成。
-func transferArgs(transfers []Transfer) []any {
-	args := make([]any, 0, len(transfers)*3+1)
+func transferArgs(transfers []Transfer, idemKey string, idemTTL time.Duration) []any {
+	args := make([]any, 0, len(transfers)*3+3)
 	for _, t := range transfers {
 		args = append(args, t.FromField, t.ToField, t.Amount.String())
 	}
-	return append(args, nowUnixMilli())
+	return append(args, nowUnixMilli(), idemKey, idemTTL.Milliseconds())
 }
 
-func mapTransferErr(err error) error {
+func mapTransferResult(err error) error {
 	if err != nil {
 		// Lua 侧 {err = 'insufficient balance for '..from} 会变成 Redis error reply
 		const prefix = "insufficient balance for "
 		if msg := err.Error(); strings.HasPrefix(msg, prefix) {
 			return &InsufficientBalanceError{Field: strings.TrimPrefix(msg, prefix)}
 		}
+		// create_order 的余额检查合并了 settled+pending，返回不带字段名的错误
+		if err.Error() == "insufficient balance" {
+			return &InsufficientBalanceError{}
+		}
 		return err
+	}
+	// Lua 侧 {ok = 'duplicate'}（幂等命中）与 {ok = 'success'} 都视为成功
+	return nil
+}
+
+// validateIdem 幂等参数校验
+func validateIdem(idemKey string, idemTTL time.Duration) error {
+	if idemKey == "" {
+		return fmt.Errorf("idempotency key is empty")
+	}
+	if idemTTL <= 0 {
+		return fmt.Errorf("idempotency ttl must be positive, got %v", idemTTL)
 	}
 	return nil
 }
@@ -108,20 +134,22 @@ func nowUnixMilli() string {
 	return strconv.FormatInt(time.Now().UnixMilli(), 10)
 }
 
-// Deposit 入账：向 available 字段增加金额（from = ''）。
-func Deposit(ctx context.Context, rdb *zeroredis.Redis, key, field string, amount decimal.Decimal) error {
+// Deposit 入账：向 available 字段增加金额（from = ”）。
+// idemKey/idemTTL 幂等控制：同一幂等键在过期前重复调用不会重复入账。
+func Deposit(ctx context.Context, rdb *zeroredis.Redis, key, field string, amount decimal.Decimal, idemKey string, idemTTL time.Duration) error {
 	if !isAvailableField(field) {
 		return fmt.Errorf("deposit only allows available field, got %q", field)
 	}
-	return TransferFieldBalanceZero(ctx, rdb, key, Transfer{ToField: field, Amount: amount})
+	return TransferFieldBalanceZero(ctx, rdb, key, idemKey, idemTTL, Transfer{ToField: field, Amount: amount})
 }
 
-// Debit 实扣：从 frozen 字段直接扣减金额（to = ''），余额不足返回 ErrInsufficientBalance。
-func Debit(ctx context.Context, rdb *zeroredis.Redis, key, field string, amount decimal.Decimal) error {
+// Debit 实扣：从 frozen 字段直接扣减金额（to = ”），余额不足返回 ErrInsufficientBalance。
+// idemKey/idemTTL 幂等控制：同一幂等键在过期前重复调用只会实扣一次。
+func Debit(ctx context.Context, rdb *zeroredis.Redis, key, field string, amount decimal.Decimal, idemKey string, idemTTL time.Duration) error {
 	if !isFrozenField(field) {
 		return fmt.Errorf("debit only allows frozen field, got %q", field)
 	}
-	return TransferFieldBalanceZero(ctx, rdb, key, Transfer{FromField: field, Amount: amount})
+	return TransferFieldBalanceZero(ctx, rdb, key, idemKey, idemTTL, Transfer{FromField: field, Amount: amount})
 }
 
 // isAvailableField 入账只允许 available 字段
@@ -135,12 +163,15 @@ func isFrozenField(field string) bool {
 }
 
 // Settle 结算：pending_available → settled_available，余额不足返回 ErrInsufficientBalance。
-func Settle(ctx context.Context, rdb *zeroredis.Redis, key string, amount decimal.Decimal) error {
-	return TransferFieldBalanceZero(ctx, rdb, key, Transfer{
-		FromField: FieldPendingAvailable,
-		ToField:   FieldSettledAvailable,
-		Amount:    amount,
-	})
+// 走专用 settle function，幂等键存于 余额key:idem:{idemKey}，同一 idemKey 只结算一次。
+func Settle(ctx context.Context, rdb *zeroredis.Redis, key string, amount decimal.Decimal, idemKey string, idemTTL time.Duration) error {
+	if err := validateIdem(idemKey, idemTTL); err != nil {
+		return err
+	}
+	args := []any{"fcall", FuncSettle, 1, key,
+		amount.String(), nowUnixMilli(), idemKey, idemTTL.Milliseconds()}
+	_, err := rdb.DoCtx(ctx, args...)
+	return mapTransferResult(err)
 }
 
 // frozenPair available ↔ frozen 字段配对，双向各一条
@@ -152,17 +183,111 @@ var frozenPair = map[string]string{
 }
 
 // Freeze 冻结：available 字段 → 对应 frozen 字段，余额不足返回 ErrInsufficientBalance。
-func Freeze(ctx context.Context, rdb *zeroredis.Redis, key, field string, amount decimal.Decimal) error {
+func Freeze(ctx context.Context, rdb *zeroredis.Redis, key, field string, amount decimal.Decimal, idemKey string, idemTTL time.Duration) error {
 	if !isAvailableField(field) {
 		return fmt.Errorf("freeze only allows available field, got %q", field)
 	}
-	return TransferFieldBalanceZero(ctx, rdb, key, Transfer{FromField: field, ToField: frozenPair[field], Amount: amount})
+	return TransferFieldBalanceZero(ctx, rdb, key, idemKey, idemTTL, Transfer{FromField: field, ToField: frozenPair[field], Amount: amount})
 }
 
 // Unfreeze 解冻：frozen 字段 → 对应 available 字段，余额不足返回 ErrInsufficientBalance。
-func Unfreeze(ctx context.Context, rdb *zeroredis.Redis, key, field string, amount decimal.Decimal) error {
+func Unfreeze(ctx context.Context, rdb *zeroredis.Redis, key, field string, amount decimal.Decimal, idemKey string, idemTTL time.Duration) error {
 	if !isFrozenField(field) {
 		return fmt.Errorf("unfreeze only allows frozen field, got %q", field)
 	}
-	return TransferFieldBalanceZero(ctx, rdb, key, Transfer{FromField: field, ToField: frozenPair[field], Amount: amount})
+	return TransferFieldBalanceZero(ctx, rdb, key, idemKey, idemTTL, Transfer{FromField: field, ToField: frozenPair[field], Amount: amount})
+}
+
+// 已注册的 function 名，与 ex.lua 中 redis.register_function 一致
+const (
+	FuncClearTrade = "clear_trade"
+	FuncCreditFee  = "credit_fee"
+	FuncSettle     = "settle"
+)
+
+// ClearTrade 清算一笔成交中单个用户的两侧余额（买卖双方各自调用一次）：
+// 卖出 token 从冻结扣减（先 settled_frozen 再 pending_frozen，同步扣减订单冻结记录的
+// settled_amount/pending_amount），买入 token 的净额（已扣手续费）入 pending_available。
+// keys = [卖出token余额key, 买入token余额key, 订单冻结记录key]，幂等键存于卖出侧 key:idem:{tradeKey}，
+// 同一 tradeKey 只清算一次，冻结不足返回 ErrInsufficientBalance 且不占用幂等键。
+// 手续费不在本方法内处理：调用方算好净额与手续费后，分别调 ClearTrade 和 CreditFee。
+func ClearTrade(ctx context.Context, rdb *zeroredis.Redis, soldKey, boughtKey, freezeKey string,
+	soldAmount, boughtNet decimal.Decimal, tradeKey string, idemTTL time.Duration) error {
+	if err := validateIdem(tradeKey, idemTTL); err != nil {
+		return err
+	}
+	args := []any{"fcall", FuncClearTrade, 3, soldKey, boughtKey, freezeKey,
+		soldAmount.String(), boughtNet.String(), nowUnixMilli(), tradeKey, idemTTL.Milliseconds()}
+	_, err := rdb.DoCtx(ctx, args...)
+	return mapTransferResult(err)
+}
+
+// FieldBalance 手续费账户的单字段余额（手续费账户不用用户余额的多字段结构）
+const FieldBalance = "balance"
+
+// CreditFee 成交手续费入账到手续费账户。
+// 手续费账户是简化结构：单个 balance 字段累计金额（另有 version/updated_at），
+// 不走用户余额的多字段结构；同一 tradeKey 只入账一次。
+func CreditFee(ctx context.Context, rdb *zeroredis.Redis, key string, feeAmount decimal.Decimal, tradeKey string, idemTTL time.Duration) error {
+	if err := validateIdem(tradeKey, idemTTL); err != nil {
+		return err
+	}
+	args := []any{"fcall", FuncCreditFee, 1, key,
+		feeAmount.String(), nowUnixMilli(), tradeKey, idemTTL.Milliseconds()}
+	_, err := rdb.DoCtx(ctx, args...)
+	return mapTransferResult(err)
+}
+
+// FuncCreateOrder 已注册的 function 名，与 ex.lua 中 redis.register_function 一致
+const FuncCreateOrder = "create_order"
+
+// CreateOrderParams 对应 ex.lua create_order 的 args 约定。
+// Wallet/Token/Amount/OrderID 为核心字段；FromSettled=true 时余额优先从 settled_available 冻结，
+// 不够再扣 pending_available。防重放：nonceKey 过期期内同一订单重复提交返回成功且不重复冻结，
+// NonceTTL 必须为正。三个限额字段 Lua 侧为 TODO，参数先行占位。
+type CreateOrderParams struct {
+	Wallet             string          // args[1] 钱包地址
+	Token              string          // args[2] 卖出（冻结）的 token
+	Amount             decimal.Decimal // args[3] 委托数量
+	OrderID            string          // args[4] 订单号
+	FromSettled        bool            // args[5] '1'/'0'
+	OrderJSON          string          // args[6] 完整订单 JSON，写入订单记录
+	ShardID            string          // args[7] 撮合分片
+	NonceTTL           time.Duration   // args[8] 防重放 nonce 过期时间，必须为正
+	UserPendingLimit   decimal.Decimal // args[10] 单用户 pending 限额（Lua TODO）
+	GlobalPendingLimit decimal.Decimal // args[11] 全局 pending 限额（Lua TODO）
+	MaxOpenOrders      int64           // args[12] 最大挂单数（Lua TODO）
+}
+
+// CreateOrder 下单：校验并冻结余额（先 settled 后 pending），写订单冻结记录与订单记录，
+// 并向 outbox pending stream 投递撮合消息。
+// 8 个 key 必须同 slot（Cluster）：
+// balKey/nonceKey/userPendingKey/userOpenOrdersKey 用 consts.RedisKeyBalance 类似的 {user} tag，
+// freezeKey/outboxKey 用 consts.RedisKeyOrder，globalPendingKey 与 outboxPendingKey 为全局 key
+// （Cluster 下无法与用户 key 同 slot，Lua 侧启用前需拆分脚本）。
+// 余额不足返回 ErrInsufficientBalance，冻结结果看订单冻结记录的 settled_amount/pending_amount。
+func CreateOrder(ctx context.Context, rdb *zeroredis.Redis,
+	balKey, freezeKey, nonceKey, outboxKey, outboxPendingKey,
+	userPendingKey, globalPendingKey, userOpenOrdersKey string, p CreateOrderParams) error {
+	if p.NonceTTL <= 0 {
+		return fmt.Errorf("nonce ttl must be positive, got %v", p.NonceTTL)
+	}
+	args := []any{
+		p.Wallet, p.Token, p.Amount.String(), p.OrderID,
+		boolArg(p.FromSettled), p.OrderJSON, p.ShardID, p.NonceTTL.Milliseconds(),
+		nowUnixMilli(),
+		p.UserPendingLimit.String(), p.GlobalPendingLimit.String(), p.MaxOpenOrders,
+	}
+	fcall := append([]any{"fcall", FuncCreateOrder, 8,
+		balKey, freezeKey, nonceKey, outboxKey, outboxPendingKey,
+		userPendingKey, globalPendingKey, userOpenOrdersKey}, args...)
+	_, err := rdb.DoCtx(ctx, fcall...)
+	return mapTransferResult(err)
+}
+
+func boolArg(b bool) string {
+	if b {
+		return "1"
+	}
+	return "0"
 }

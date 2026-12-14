@@ -1,0 +1,36 @@
+syntax = "proto3";
+
+package trade_svr;
+option go_package="./trade_svr";
+
+message Request {
+  string ping = 1;
+}
+
+message Response {
+  string pong = 1;
+}
+
+// CreateOrder 下单请求
+// wallet 不在消息中传递,从 gRPC metadata(context)中获取
+message CreateOrderRequest {
+  string order_id = 1;  // 必填
+  string market = 2;    // 必填
+  string side = 3;      // buy / sell
+  string type = 4;      // limit / market
+  string price = 5;     // limit 单必填
+  string amount = 6;    // 必填
+  uint64 nonce = 7;     // 必填
+  string signature = 8; // 必填
+  int64 expire_at = 9;
+}
+
+message CreateOrderResponse {
+  string order_id = 1;
+  string status = 2;
+}
+
+service Trade_svr {
+  rpc Ping(Request) returns(Response);
+  rpc CreateOrder(CreateOrderRequest) returns(CreateOrderResponse);
+}

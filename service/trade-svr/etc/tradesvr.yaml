@@ -1,0 +1,19 @@
+Name: tradesvr.rpc
+ListenOn: 0.0.0.0:8081
+Etcd:
+  Hosts:
+  - 127.0.0.1:2379
+  Key: tradesvr.rpc
+Redis:
+  Host: 127.0.0.1:6379
+  Type: node
+# 订单落库（PostgreSQL），DDL 见 sql/order.sql，DSN 按环境修改
+DB:
+  DataSource: host=127.0.0.1 port=5432 user=postgres dbname=hybrid_ex sslmode=disable TimeZone=Asia/Shanghai
+Relay:
+  BatchSize: 16
+  PollInterval: 200ms
+Trade:
+  NonceTTL: 1h
+  ShardID: "0"
+  FromSettled: true

@@ -1,0 +1,72 @@
+services:
+  kafka:
+    image: apache/kafka:4.4.0
+    container_name: kafka
+    ports:
+      # 宿主机访问入口（localhost:9092）
+      - "9092:9092"
+    environment:
+      # ---- KRaft 单节点必需项（Kafka 4.x 已移除 ZooKeeper）----
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      # ---- 两个客户端入口：EXTERNAL 给宿主机，INTERNAL 给容器内部(kafka-ui) ----
+      KAFKA_LISTENERS: INTERNAL://:29092,EXTERNAL://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://localhost:9092
+      # broker 之间通信用 INTERNAL（必须显式指定，否则会报 inter.broker.listener.name 错误）
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      # ---- 单节点：内部 topic 副本数必须为 1（默认 3 会起不来）----
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      # ---- 数据持久化 ----
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+
+  kafka-ui:
+    image: ghcr.io/kafbat/kafka-ui:v1.5.1
+    container_name: kafka-ui
+    ports:
+      - "8080:8080"
+    environment:
+      # v1.x 必须开启动态配置，否则下面集群配置不生效
+      DYNAMIC_CONFIG_ENABLED: "true"
+      SWAGGER_UI_ENABLED: 'true'
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+    depends_on:
+      - kafka
+
+  anvil:
+    image: ghcr.io/foundry-rs/foundry:latest
+    container_name: anvil
+    ports:
+      # anvil 默认 RPC 端口
+      - "8545:8545"
+
+    entrypoint:
+      # 关键：镜像默认 entrypoint 是 /bin/sh -c，列表式 command 会被拼成
+      # `sh -c anvil --host 0.0.0.0 ...`——只有 "anvil" 被当脚本执行，
+      # 其余全被吞成 $0/$1 位置参数，anvil 实际是裸跑的，监听 127.0.0.1。
+      # 覆盖 entrypoint 为 anvil 本体，参数才能原样传递。
+      - anvil
+    command:
+      # 监听 0.0.0.0 才能在容器外访问（anvil 默认只监听 127.0.0.1）
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8545"
+      # 持久化：--state 等价于 load-state + dump-state，--state-interval 每 N 秒自动落盘
+      - --state
+      - /data/state.json
+      - --state-interval
+      - "20"
+      - "--preserve-historical-states"
+    volumes:
+      - anvil-data:/data
+
+volumes:
+  kafka-data:
+  anvil-data:
