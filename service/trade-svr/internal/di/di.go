@@ -38,7 +38,11 @@ var _ = kessoku.Inject[*app.App](
 	kessoku.Struct[*svc.ServiceContext](),
 	// DAO 绑定为接口，logic 构造函数只依赖接口
 	kessoku.Bind[dao.OrderDAO](kessoku.Provide(dao.NewOrderDAO)),
+	kessoku.Bind[dao.TradeDAO](kessoku.Provide(dao.NewTradeDAO)),
+	kessoku.Bind[dao.ClearOpDAO](kessoku.Provide(dao.NewClearOpDAO)),
 	kessoku.Provide(logic.NewOutboxRelay),
+	kessoku.Provide(logic.NewTradeConsumer),
+	kessoku.Provide(logic.NewClearCompensator),
 	kessoku.Provide(server.NewTradeSvrServer),
 	kessoku.Provide(app.NewApp),
 )

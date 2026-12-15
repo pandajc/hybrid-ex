@@ -1,0 +1,139 @@
+package dao
+
+import (
+	"context"
+	"time"
+
+	"hybrid-ex/common/consts"
+	"hybrid-ex/common/dao/model"
+	"hybrid-ex/common/dao/query"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+// Trade 成交表记录（trade_tab），字段说明见 service/trade-svr/sql/trade.sql
+type Trade = model.TradeTab
+
+// TradeOp 清算操作类型，对应 trade_clear_tab.op（每操作一行）。
+// 三个操作相互独立，消费时并发执行；操作明细状态在 trade_clear_tab，
+// 成交级推进状态在 trade_tab.clear_status。
+type TradeOp int8
+
+const (
+	// ClearOpSeller 卖方清算：卖出 token 扣冻结，买入 token 净额入 pending_available
+	ClearOpSeller TradeOp = iota + 1
+	// ClearOpBuyer 买方清算：quote 扣冻结，base 净额入 pending_available
+	ClearOpBuyer
+	// ClearOpFee 手续费入账（base 费 + quote 费两腿，Redis 幂等键各自防重）
+	ClearOpFee
+)
+
+func (o TradeOp) String() string {
+	switch o {
+	case ClearOpSeller:
+		return "seller_clear"
+	case ClearOpBuyer:
+		return "buyer_clear"
+	case ClearOpFee:
+		return "fee"
+	}
+	return "unknown"
+}
+
+// TradeDAO trade_tab 表访问接口
+type TradeDAO interface {
+	// Insert 幂等插入成交：主键 trade_id 或唯一键 (taker_order_id, maker_order_id)
+	// 冲突时忽略，调用方回查已有行续作清算
+	Insert(ctx context.Context, data *Trade) error
+	// FindByTakerMaker 按订单对查询成交（去重命中后取已有行续作）
+	FindByTakerMaker(ctx context.Context, takerOrderId, makerOrderId string) (*Trade, error)
+	// MarkCleared 成交清算总状态置为清算完成（条件更新，幂等）
+	MarkCleared(ctx context.Context, tradeId int64) error
+	// MarkClearFailed 成交清算总状态置为「清算失败待人工」（仅从清算中流转），
+	// 记录失败原因；补偿扫描只扫清算中，置失败后不再扫到
+	MarkClearFailed(ctx context.Context, tradeId int64, cause error) error
+	// FindUnclearTrades 查询清算中的行（clear_status=清算中 且 updated_at 早于 staleBefore），
+	// 按更新时间升序，供补偿扫描捞出续作；limit 限制批量大小
+	FindUnclearTrades(ctx context.Context, staleBefore time.Time, limit int) ([]*Trade, error)
+	// FindClearedTrades 查询清算完成（clear_status=清算完成）的成交，按 trade_id 升序，
+	// limit 限制单批数量；供 chain-svr 提取待上链结算数据
+	FindClearedTrades(ctx context.Context, limit int) ([]*Trade, error)
+}
+
+type tradeDAO struct {
+	q *query.Query
+}
+
+var _ TradeDAO = (*tradeDAO)(nil)
+
+// NewTradeDAO 基于已建立的 gorm 连接构造 trade_tab 表 DAO
+func NewTradeDAO(db *gorm.DB) TradeDAO {
+	return &tradeDAO{q: query.Use(db)}
+}
+
+func (d *tradeDAO) Insert(ctx context.Context, data *Trade) error {
+	// on conflict do nothing：主键或订单对唯一键任一冲突都忽略（幂等去重）
+	return d.q.TradeTab.WithContext(ctx).
+		Clauses(clause.OnConflict{DoNothing: true}).
+		Create(data)
+}
+
+func (d *tradeDAO) FindByTakerMaker(ctx context.Context, takerOrderId, makerOrderId string) (*Trade, error) {
+	return d.q.TradeTab.WithContext(ctx).
+		Where(
+			d.q.TradeTab.TakerOrderID.Eq(takerOrderId),
+			d.q.TradeTab.MakerOrderID.Eq(makerOrderId),
+		).
+		First()
+}
+
+func (d *tradeDAO) MarkCleared(ctx context.Context, tradeId int64) error {
+	// updated_at 由 gorm 按字段名约定自动填充，勿显式赋值（会重复分配同列）
+	_, err := d.q.TradeTab.WithContext(ctx).
+		Where(
+			d.q.TradeTab.TradeID.Eq(tradeId),
+			d.q.TradeTab.ClearStatus.Eq(int16(consts.TradeClearStatusClearing)),
+		).
+		UpdateSimple(d.q.TradeTab.ClearStatus.Value(int16(consts.TradeClearStatusCleared)))
+	return err
+}
+
+// MarkClearFailed 成交置「清算失败待人工」：仅从清算中流转（幂等），
+// 记录失败原因；补偿扫描只扫清算中，置失败后不再扫到
+func (d *tradeDAO) MarkClearFailed(ctx context.Context, tradeId int64, cause error) error {
+	// updated_at 由 gorm 按字段名约定自动填充，勿显式赋值
+	_, err := d.q.TradeTab.WithContext(ctx).
+		Where(
+			d.q.TradeTab.TradeID.Eq(tradeId),
+			d.q.TradeTab.ClearStatus.Eq(int16(consts.TradeClearStatusClearing)),
+		).
+		UpdateSimple(
+			d.q.TradeTab.ClearStatus.Value(int16(consts.TradeClearStatusFailed)),
+			d.q.TradeTab.LastError.Value(cause.Error()),
+		)
+	return err
+}
+
+func (d *tradeDAO) FindUnclearTrades(ctx context.Context, staleBefore time.Time, limit int) ([]*Trade, error) {
+	t := d.q.TradeTab
+	// 部分索引 idx_trade_tab_unclear：(updated_at) WHERE clear_status = 1（清算中）
+	return t.WithContext(ctx).
+		Where(
+			t.ClearStatus.Eq(int16(consts.TradeClearStatusClearing)),
+			t.UpdatedAt.Lt(staleBefore),
+		).
+		Order(t.UpdatedAt).
+		Limit(limit).
+		Find()
+}
+
+// FindClearedTrades 查询清算完成的成交（按 trade_id 升序）
+func (d *tradeDAO) FindClearedTrades(ctx context.Context, limit int) ([]*Trade, error) {
+	t := d.q.TradeTab
+	return t.WithContext(ctx).
+		Where(t.ClearStatus.Eq(int16(consts.TradeClearStatusCleared))).
+		Order(t.TradeID).
+		Limit(limit).
+		Find()
+}

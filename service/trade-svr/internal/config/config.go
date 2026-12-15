@@ -13,6 +13,10 @@ type Config struct {
 	DB DBConfig
 	// Relay outbox pending stream 消费配置
 	Relay OutboxRelayConfig
+	// Kafka 成交消息消费配置
+	Kafka KafkaConsumerConfig
+	// Clear 成交清算配置（费率、幂等 TTL、补偿扫描参数）
+	Clear ClearConfig
 }
 
 // TradeConfig 交易配置
@@ -39,4 +43,30 @@ type OutboxRelayConfig struct {
 	BatchSize int `json:",default=16"`
 	// PollInterval 队列为空或处理失败时的轮询间隔
 	PollInterval time.Duration `json:",default=200ms"`
+}
+
+// KafkaConsumerConfig 成交消息 Kafka 消费配置
+type KafkaConsumerConfig struct {
+	// Brokers Kafka broker 地址列表
+	Brokers []string
+	// TradeTopic 成交消息主题
+	TradeTopic string `json:",default=match_trade"`
+	// TradeGroup 消费组
+	TradeGroup string `json:",default=trade_consumer"`
+}
+
+// ClearConfig 清算配置
+type ClearConfig struct {
+	// MakerFeeRate maker 挂单方手续费率（对收到的币种计费）
+	MakerFeeRate string `json:",default=0.001"`
+	// TakerFeeRate taker 主动方手续费率（对收到的币种计费）
+	TakerFeeRate string `json:",default=0.002"`
+	// IdemTTL Redis 清算幂等键 TTL：需覆盖「DB 状态标记延迟 + 补偿扫描间隔」，过期后重复清算只能靠 DB 状态防
+	IdemTTL time.Duration `json:",default=24h"`
+	// ScanInterval 补偿扫描间隔
+	ScanInterval time.Duration `json:",default=30s"`
+	// StaleThreshold 扫描只捞 updated_at 早于此阈值的行（避开消费者正在处理的行）
+	StaleThreshold time.Duration `json:",default=1m"`
+	// ScanBatch 补偿扫描单轮批量
+	ScanBatch int `json:",default=100"`
 }

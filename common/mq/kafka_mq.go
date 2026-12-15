@@ -7,7 +7,32 @@ import (
 	"github.com/segmentio/kafka-go"
 
 	"github.com/zeromicro/go-zero/core/logc"
+	"go.opentelemetry.io/otel"
 )
+
+// CommitGroupOffsets 重写消费组在指定 topic 各分区的位移，供快照恢复重放：
+// 写入的位移 = 快照记录的最后处理消息 offset（语义与消费组一致，即「下一条要
+// 消费的消息」），该条会被重放一次，重复撮合由下游订单对唯一键幂等去重。
+// 必须在创建组内 Reader 之前调用，且假设该消费组当前无其他活跃实例
+// （多实例下重写位移会互相干扰）。
+func CommitGroupOffsets(ctx context.Context, brokers []string, group, topic string, offsets map[int]int64) error {
+	if len(offsets) == 0 {
+		return nil
+	}
+	client := &kafka.Client{Addr: kafka.TCP(brokers...)}
+	commits := make([]kafka.OffsetCommit, 0, len(offsets))
+	for partition, offset := range offsets {
+		commits = append(commits, kafka.OffsetCommit{Partition: partition, Offset: offset})
+	}
+	if _, err := client.OffsetCommit(ctx, &kafka.OffsetCommitRequest{
+		GroupID: group,
+		Topics:  map[string][]kafka.OffsetCommit{topic: commits},
+	}); err != nil {
+		return fmt.Errorf("rewind group offsets, topic: %s, group: %s: %w", topic, group, err)
+	}
+	logc.Infof(ctx, "group offsets rewound, topic: %s, group: %s, offsets: %v", topic, group, offsets)
+	return nil
+}
 
 // ========== Producer ==========
 
@@ -28,12 +53,16 @@ func NewKafkaProducer(brokers []string, topic string, balancer kafka.Balancer) I
 }
 
 func (p *KafkaProducer) SendMessage(ctx context.Context, key string, value []byte) error {
-
+	// Writer 已配置 Topic，Message 上不能再指定（kafka-go 会报
+	// "Topic must not be specified for both Writer and Message"）
 	msg := kafka.Message{
 		Key:   []byte(key),
 		Value: value,
-		Topic: p.writer.Topic,
 	}
+	// 注入 trace context 到消息 header
+	mc := NewMessageCarrier(NewMessageWrapper(&msg))
+	otel.GetTextMapPropagator().Inject(ctx, mc)
+
 	err := p.writer.WriteMessages(ctx, msg)
 	if err != nil {
 		return err
@@ -46,6 +75,24 @@ func (p *KafkaProducer) Close() error {
 }
 
 // ========== Consumer ==========
+
+// NewKafkaGroupConsumer 创建消费组模式的 Kafka 消费者：
+// 分区由 broker 端消费组协调自动分配，FetchMessage + CommitMessages 提交位移，
+// 处理成功后才 Commit（at-least-once），宕机重投由下游幂等去重。
+// 与 NewKafkaConsumer 的裸分区模式（无 group、不支持 Commit）不同，
+// 消费下游处理逻辑的场景一律用本构造器。
+func NewKafkaGroupConsumer(ctx context.Context, brokers []string, topic, group string) (IConsumer, error) {
+	reader := kafka.NewReader(kafka.ReaderConfig{
+		Brokers:     brokers,
+		Topic:       topic,
+		GroupID:     group,
+		MinBytes:    10e3, // 10KB
+		MaxBytes:    10e6, // 10MB
+		StartOffset: kafka.FirstOffset,
+	})
+	logc.Infof(ctx, "kafka group consumer created, topic: %v, group: %v", topic, group)
+	return &KafkaConsumer{reader: reader, topic: topic, group: group}, nil
+}
 
 type KafkaConsumer struct {
 	reader *kafka.Reader

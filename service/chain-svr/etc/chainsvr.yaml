@@ -1,0 +1,5 @@
+# chain-svr 链上交互服务配置（纯后台任务，无 rpc server）
+DB:
+  DataSource: host=127.0.0.1 port=5432 user=postgres dbname=hybrid_ex sslmode=disable TimeZone=Asia/Shanghai
+Chain:
+  ScanInterval: 10s

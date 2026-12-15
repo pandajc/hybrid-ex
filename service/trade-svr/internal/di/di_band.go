@@ -3,6 +3,7 @@
 package di
 
 import (
+	"context"
 	"github.com/mazrean/kessoku"
 	"hybrid-ex/common/dao"
 	"hybrid-ex/service/trade-svr/internal/app"
@@ -11,7 +12,7 @@ import (
 	"hybrid-ex/service/trade-svr/internal/svc"
 )
 
-func InitializeApp() (*app.App, error) {
+func InitializeApp(ctx context.Context) (*app.App, error) {
 	var err error
 	config0, err := kessoku.Provide(NewConfig).Fn()()
 	if err != nil {
@@ -27,12 +28,26 @@ func InitializeApp() (*app.App, error) {
 	tradeSvrServer := kessoku.Provide(server.NewTradeSvrServer).Fn()(serviceContext)
 	db := serviceContext.Db
 	orderDAO := kessoku.Bind[dao.OrderDAO](kessoku.Provide(dao.NewOrderDAO)).Fn()(db)
+	tradeDAO := kessoku.Bind[dao.TradeDAO](kessoku.Provide(dao.NewTradeDAO)).Fn()(db)
+	clearOpDAO := kessoku.Bind[dao.ClearOpDAO](kessoku.Provide(dao.NewClearOpDAO)).Fn()(db)
 	var err1 error
 	outboxRelay, err1 := kessoku.Provide(logic.NewOutboxRelay).Fn()(serviceContext, orderDAO)
 	if err1 != nil {
 		var zero *app.App
 		return zero, err1
 	}
-	app0 := kessoku.Provide(app.NewApp).Fn()(config0, tradeSvrServer, outboxRelay)
+	var err2 error
+	tradeConsumer, err2 := kessoku.Provide(logic.NewTradeConsumer).Fn()(ctx, serviceContext, tradeDAO, clearOpDAO, orderDAO)
+	if err2 != nil {
+		var zero *app.App
+		return zero, err2
+	}
+	var err3 error
+	clearCompensator, err3 := kessoku.Provide(logic.NewClearCompensator).Fn()(ctx, serviceContext, tradeDAO, clearOpDAO, orderDAO)
+	if err3 != nil {
+		var zero *app.App
+		return zero, err3
+	}
+	app0 := kessoku.Provide(app.NewApp).Fn()(config0, tradeSvrServer, outboxRelay, tradeConsumer, clearCompensator)
 	return app0, nil
 }

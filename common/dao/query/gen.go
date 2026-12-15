@@ -16,26 +16,34 @@ import (
 )
 
 var (
-	Q        = new(Query)
-	OrderTab *orderTab
+	Q             = new(Query)
+	OrderTab      *orderTab
+	TradeClearTab *tradeClearTab
+	TradeTab      *tradeTab
 )
 
 func SetDefault(db *gorm.DB, opts ...gen.DOOption) {
 	*Q = *Use(db, opts...)
 	OrderTab = &Q.OrderTab
+	TradeClearTab = &Q.TradeClearTab
+	TradeTab = &Q.TradeTab
 }
 
 func Use(db *gorm.DB, opts ...gen.DOOption) *Query {
 	return &Query{
-		db:       db,
-		OrderTab: newOrderTab(db, opts...),
+		db:            db,
+		OrderTab:      newOrderTab(db, opts...),
+		TradeClearTab: newTradeClearTab(db, opts...),
+		TradeTab:      newTradeTab(db, opts...),
 	}
 }
 
 type Query struct {
 	db *gorm.DB
 
-	OrderTab orderTab
+	OrderTab      orderTab
+	TradeClearTab tradeClearTab
+	TradeTab      tradeTab
 }
 
 func (q *Query) Available() bool { return q.db != nil }
@@ -44,8 +52,10 @@ func (q *Query) UnderlyingDB() *gorm.DB { return q.db }
 
 func (q *Query) clone(db *gorm.DB) *Query {
 	return &Query{
-		db:       db,
-		OrderTab: q.OrderTab.clone(db),
+		db:            db,
+		OrderTab:      q.OrderTab.clone(db),
+		TradeClearTab: q.TradeClearTab.clone(db),
+		TradeTab:      q.TradeTab.clone(db),
 	}
 }
 
@@ -59,18 +69,24 @@ func (q *Query) WriteDB() *Query {
 
 func (q *Query) ReplaceDB(db *gorm.DB) *Query {
 	return &Query{
-		db:       db,
-		OrderTab: q.OrderTab.replaceDB(db),
+		db:            db,
+		OrderTab:      q.OrderTab.replaceDB(db),
+		TradeClearTab: q.TradeClearTab.replaceDB(db),
+		TradeTab:      q.TradeTab.replaceDB(db),
 	}
 }
 
 type queryCtx struct {
-	OrderTab *orderTabDo
+	OrderTab      *orderTabDo
+	TradeClearTab *tradeClearTabDo
+	TradeTab      *tradeTabDo
 }
 
 func (q *Query) WithContext(ctx context.Context) *queryCtx {
 	return &queryCtx{
-		OrderTab: q.OrderTab.WithContext(ctx),
+		OrderTab:      q.OrderTab.WithContext(ctx),
+		TradeClearTab: q.TradeClearTab.WithContext(ctx),
+		TradeTab:      q.TradeTab.WithContext(ctx),
 	}
 }
 

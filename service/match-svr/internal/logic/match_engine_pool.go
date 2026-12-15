@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"hybrid-ex/common/mq"
+	"hybrid-ex/common/snowflake"
 	"hybrid-ex/service/match-svr/internal/svc"
 
 	"github.com/zeromicro/go-zero/core/logc"
@@ -23,6 +25,13 @@ func NewMatchEnginePool(ctx context.Context, svcCtx *svc.ServiceContext,
 		engines: make(map[string]*MatchEngine),
 	}
 
+	// 成交消息 Kafka 生产者与成交 ID 生成器，全部市场共用
+	tradeProducer := mq.NewKafkaProducer(svcCtx.Config.Kafka.Brokers, svcCtx.Config.Kafka.TradeTopic, &mq.MarketKeyBalancer{})
+	idGen, err := snowflake.GetDefaultSonyflakeIdGenerator()
+	if err != nil {
+		return nil, fmt.Errorf("new sonyflake: %w", err)
+	}
+
 	// 为每个市场创建 MatchEngine
 	for _, marketConf := range svcCtx.Config.Markets {
 		// 尝试从快照恢复
@@ -31,7 +40,7 @@ func NewMatchEnginePool(ctx context.Context, svcCtx *svc.ServiceContext,
 			logc.Errorf(ctx, "Failed to restore snapshot for market %s: %v", marketConf.Market, err)
 			return nil, err
 		}
-		engine := NewMatchEngine(svcCtx, &marketConf, orderBookSnapshot)
+		engine := NewMatchEngine(svcCtx, &marketConf, orderBookSnapshot, tradeProducer, idGen)
 		pool.engines[marketConf.Market] = engine
 		logc.Infof(ctx, "Initialized MatchEngine for market: %s", marketConf.Market)
 	}

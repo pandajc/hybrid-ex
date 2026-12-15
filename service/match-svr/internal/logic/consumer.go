@@ -43,6 +43,22 @@ func NewMatchConsumer(ctx context.Context,
 	for _, m := range svcCtx.Config.Markets {
 		markets = append(markets, m.Market)
 	}
+	// 快照恢复：先把消费组位移重置到快照点（快照记录的最后处理消息 offset 会被
+	// 重放一次，重复撮合由下游订单对唯一键幂等去重）。只重置快照里记录的
+	// topic/partition；必须在创建组内 Reader 之前，且假设本消费组无其他活跃实例
+	for topic, partitionOffsets := range offsets {
+		kafkaOffsets := make(map[int]int64, len(partitionOffsets))
+		for partition, off := range partitionOffsets {
+			id, err := strconv.ParseInt(off, 10, 64)
+			if err != nil || id < 0 {
+				continue
+			}
+			kafkaOffsets[partition] = id
+		}
+		if err := mq.CommitGroupOffsets(ctx, svcCtx.Config.Kafka.Brokers, ConsumerGroup, topic, kafkaOffsets); err != nil {
+			panic(err)
+		}
+	}
 	offsets = checkAndFillOffsetsMap(topics, markets, offsets)
 	metas := initConsumerMetas(ctx, svcCtx, offsets)
 	return &MatchConsumer{
@@ -78,7 +94,6 @@ func checkAndFillOffsetsMap(topics []string, markets []string, offsets map[strin
 func initConsumerMetas(ctx context.Context, svcCtx *svc.ServiceContext, offsets map[string]map[int]string) map[string]*ConsumerMeta {
 	groupName := ConsumerGroup
 	consumerMetas := make(map[string]*ConsumerMeta)
-	balancer := &mq.MarketKeyRedisStreamBalancer{}
 
 	topicConfigs := []struct {
 		topic       string
@@ -89,19 +104,15 @@ func initConsumerMetas(ctx context.Context, svcCtx *svc.ServiceContext, offsets 
 			return nil
 		}},
 		{consts.TopicOrderMarket, func(ctx context.Context, matchEngine *MatchEngine, order *Order) error {
-			matchEngine.Match(order)
-			return nil
+			return matchEngine.Match(ctx, order)
 		}},
 		{consts.TopicOrderLimit, func(ctx context.Context, matchEngine *MatchEngine, order *Order) error {
-			matchEngine.Match(order)
-			return nil
+			return matchEngine.Match(ctx, order)
 		}},
 	}
 
 	for _, config := range topicConfigs {
-		partitionOffsets := offsets[config.topic]
-		consumer, err := mq.NewRedisConsumer(ctx, svcCtx.Rdb, config.topic, groupName,
-			partitionOffsets, balancer)
+		consumer, err := mq.NewKafkaGroupConsumer(ctx, svcCtx.Config.Kafka.Brokers, config.topic, groupName)
 		if err != nil {
 			panic(err)
 		}

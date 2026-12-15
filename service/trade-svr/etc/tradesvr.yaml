@@ -1,18 +1,31 @@
 Name: tradesvr.rpc
 ListenOn: 0.0.0.0:8081
-Etcd:
-  Hosts:
-  - 127.0.0.1:2379
-  Key: tradesvr.rpc
+# Etcd:
+#   Hosts:
+#   - 127.0.0.1:2379
+#   Key: tradesvr.rpc
 Redis:
   Host: 127.0.0.1:6379
   Type: node
+  Key: hybrid-ex
 # 订单落库（PostgreSQL），DDL 见 sql/order.sql，DSN 按环境修改
 DB:
   DataSource: host=127.0.0.1 port=5432 user=postgres dbname=hybrid_ex sslmode=disable TimeZone=Asia/Shanghai
 Relay:
   BatchSize: 16
   PollInterval: 200ms
+Kafka:
+  Brokers:
+    - 127.0.0.1:9092
+  TradeTopic: match_trade
+  TradeGroup: trade_consumer
+Clear:
+  MakerFeeRate: "0.001"
+  TakerFeeRate: "0.002"
+  IdemTTL: 24h
+  ScanInterval: 30s
+  StaleThreshold: 1m
+  ScanBatch: 100
 Trade:
   NonceTTL: 1h
   ShardID: "0"

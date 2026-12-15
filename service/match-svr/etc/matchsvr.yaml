@@ -1,6 +1,16 @@
 Name: matchsvr.rpc
 ListenOn: 0.0.0.0:8080
-Etcd:
-  Hosts:
-  - 127.0.0.1:2379
-  Key: matchsvr.rpc
+# Etcd:
+#   Hosts:
+#   - 127.0.0.1:2379
+#   Key: matchsvr.rpc
+Redis:
+  Host: 127.0.0.1:6379
+  Type: node
+  Key: hybrid-ex
+Kafka:
+  Brokers:
+    - 127.0.0.1:9092
+  TradeTopic: match_trade
+Markets:
+  - Market: BTC-USDC

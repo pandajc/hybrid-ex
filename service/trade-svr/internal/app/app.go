@@ -22,20 +22,31 @@ type App struct {
 	config *config.Config
 	server *server.TradeSvrServer
 	relay  *logic.OutboxRelay
+	// tradeConsumer 成交消息消费者（match_trade → 落库清算）
+	tradeConsumer *logic.TradeConsumer
+	// compensator 清算补偿扫描器
+	compensator *logic.ClearCompensator
 }
 
-func NewApp(config *config.Config, server *server.TradeSvrServer, relay *logic.OutboxRelay) *App {
+func NewApp(config *config.Config, server *server.TradeSvrServer, relay *logic.OutboxRelay,
+	tradeConsumer *logic.TradeConsumer, compensator *logic.ClearCompensator) *App {
 	return &App{
-		config: config,
-		server: server,
-		relay:  relay,
+		config:        config,
+		server:        server,
+		relay:         relay,
+		tradeConsumer: tradeConsumer,
+		compensator:   compensator,
 	}
 }
 
-// Run 启动 outbox relay 后台消费循环与 rpc server（阻塞）
+// Run 启动 outbox relay、成交消费与清算补偿等后台循环与 rpc server（阻塞）
 func (a *App) Run(ctx context.Context) error {
 	// outbox relay：消费订单 pending list → 落库 → 投递撮合 MQ
 	a.relay.Start(ctx)
+	// 成交消费：消费撮合成交消息 → 落库清算
+	a.tradeConsumer.Start(ctx)
+	// 清算补偿：周期扫描未完成清算的成交续作
+	a.compensator.Start(ctx)
 
 	s := zrpc.MustNewServer(a.config.RpcServerConf, func(grpcServer *grpc.Server) {
 		trade_svr.RegisterTradeSvrServer(grpcServer, a.server)

@@ -61,10 +61,10 @@ type OutboxRelay struct {
 }
 
 func NewOutboxRelay(svcCtx *svc.ServiceContext, orderDAO dao.OrderDAO) (*OutboxRelay, error) {
-	balancer := &mq.MarketKeyRedisStreamBalancer{}
+	// 订单投递撮合走 Kafka：key=market 按市场分区路由（与撮合侧分区映射一致）
 	producers := map[consts.OrderType]mq.IProducer{
-		consts.OrderTypeLimit:  mq.NewRedisProducer(context.Background(), svcCtx.Rdb, consts.TopicOrderLimit, balancer),
-		consts.OrderTypeMarket: mq.NewRedisProducer(context.Background(), svcCtx.Rdb, consts.TopicOrderMarket, balancer),
+		consts.OrderTypeLimit:  mq.NewKafkaProducer(svcCtx.Config.Kafka.Brokers, consts.TopicOrderLimit, &mq.MarketKeyBalancer{}),
+		consts.OrderTypeMarket: mq.NewKafkaProducer(svcCtx.Config.Kafka.Brokers, consts.TopicOrderMarket, &mq.MarketKeyBalancer{}),
 	}
 	r := &OutboxRelay{
 		svcCtx:       svcCtx,

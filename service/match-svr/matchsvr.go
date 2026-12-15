@@ -1,8 +1,12 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
+	"log"
+
+	"hybrid-ex/service/match-svr/internal/app"
 	"hybrid-ex/service/match-svr/internal/config"
 	"hybrid-ex/service/match-svr/internal/server"
 	"hybrid-ex/service/match-svr/internal/svc"
@@ -22,10 +26,17 @@ func main() {
 
 	var c config.Config
 	conf.MustLoad(*configFile, &c)
-	ctx := svc.NewServiceContext(c)
+	ctx := context.Background()
+	svcCtx := svc.NewServiceContext(c)
+
+	// 启动撮合消费（订单 Redis Stream → 撮合引擎）与快照持久化（后台协程）
+	application := app.NewApp(ctx, svcCtx)
+	if err := application.Run(ctx); err != nil {
+		log.Fatalf("start match consumers: %v", err)
+	}
 
 	s := zrpc.MustNewServer(c.RpcServerConf, func(grpcServer *grpc.Server) {
-		match_svr.RegisterMatchSvrServer(grpcServer, server.NewMatchSvrServer(ctx))
+		match_svr.RegisterMatchSvrServer(grpcServer, server.NewMatchSvrServer(svcCtx))
 
 		if c.Mode == service.DevMode || c.Mode == service.TestMode {
 			reflection.Register(grpcServer)
