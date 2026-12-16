@@ -5,7 +5,7 @@
 //
 // 前置条件：
 //  1. redis(6379)、PostgreSQL(5432)、kafka(9092) 已启动，match_trade 主题已创建
-//  2. trade-svr(127.0.0.1:8081) 与 match-svr 已运行（Markets 含 BTC-USDC）
+//  2. trade-svr(127.0.0.1:8082) 与 match-svr 已运行（Markets 含 BTC-USDC）
 //
 // 运行：go test -tags integration ./tests/integration/ -v -run TestOrderToTradeChain -count=1
 package integration
@@ -45,7 +45,7 @@ func newRdb(t *testing.T) *redis.Redis {
 func newTradeClient(t *testing.T) tradesvrclient.TradeSvr {
 	t.Helper()
 	cli := zrpc.MustNewClient(zrpc.RpcClientConf{
-		Endpoints: []string{"127.0.0.1:8081"},
+		Endpoints: []string{"127.0.0.1:8082"},
 		NonBlock:  true,
 	})
 	return tradesvrclient.NewTradeSvr(cli)

@@ -287,7 +287,7 @@ func (ob *OrderBook) CreateOrderBookSnapshot(offsets map[string]map[int]string) 
 		Asks:      ob.rbTree2Slice(ob.asks),
 		Sequence:  ob.Sequence,
 	}
-	ss.setOffsetSnapshot(offsets)
+	ss.Offsets = ss.setOffsetSnapshot(offsets)
 	return ss
 }
 
@@ -296,7 +296,7 @@ func (ob *OrderBookSnapshot) setOffsetSnapshot(m map[string]map[int]string) []Of
 	for topic, offsets := range m {
 		offsetSnap := OffsetSnapshot{
 			Topic:   topic,
-			Offsets: make([]PartitionOffset, len(offsets)),
+			Offsets: make([]PartitionOffset, 0, len(offsets)),
 		}
 		for partition, offset := range offsets {
 			offsetSnap.Offsets = append(offsetSnap.Offsets, PartitionOffset{

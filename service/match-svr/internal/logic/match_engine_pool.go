@@ -64,6 +64,14 @@ func (p *MatchEnginePool) MustGetEngine(market string) *MatchEngine {
 	return engine
 }
 
+func (p *MatchEnginePool) GetAllEngines() []*MatchEngine {
+	var engines []*MatchEngine
+	for _, e := range p.engines {
+		engines = append(engines, e)
+	}
+	return engines
+}
+
 func (p *MatchEnginePool) GetAllOrderBooks() []*OrderBook {
 	var orderBooks []*OrderBook
 	for _, e := range p.engines {

@@ -1,4 +1,6 @@
 # chain-svr 链上交互服务配置（纯后台任务，无 rpc server）
+# 端口规划预留：api-svr 8081 / trade-svr 8082 / match-svr 8083 / chain-svr 8084
+# chain-svr 目前无监听端口，后续若加 rpc server 使用 8084
 DB:
   DataSource: host=127.0.0.1 port=5432 user=postgres dbname=hybrid_ex sslmode=disable TimeZone=Asia/Shanghai
 Chain:

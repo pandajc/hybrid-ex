@@ -11,6 +11,57 @@ message Response {
   string pong = 1;
 }
 
+
+message DepthReq {
+  string market = 1;
+  int32 levels = 2;
+}
+
+message DepthLevel {
+  string price = 1;
+  string total = 2;
+  string cumulative = 3;
+  int64 orders = 4;
+}
+
+message TradeTick {
+  int64 trade_id = 1;
+  string price = 2;
+  string amount = 3;
+  string quote_amount = 4;
+  string taker_side = 5;
+  string taker_order = 6;
+  string maker_order = 7;
+  int64 time_ms = 8;
+}
+
+message DepthSnapshot {
+  string market = 1;
+  int64 timestamp_ms = 2;
+  int64 sequence = 3;
+  int64 total_orders = 4;
+  string best_bid = 5;
+  string best_ask = 6;
+  string spread = 7;
+  string mid_price = 8;
+  repeated DepthLevel bids = 9;
+  repeated DepthLevel asks = 10;
+  repeated TradeTick trades = 11;
+}
+
+message DepthResp {
+  bool ready = 1;
+  DepthSnapshot data = 2;
+}
+
+message MarketsResp {
+  repeated string markets = 1;
+}
+
 service Match_svr {
   rpc Ping(Request) returns(Response);
+  // GetDepth 展示用深度快照（内存 DepthHub 最新一份）
+  rpc GetDepth(DepthReq) returns(DepthResp);
+  // GetMarkets 引擎承载的市场列表
+  rpc GetMarkets(Request) returns(MarketsResp);
 }

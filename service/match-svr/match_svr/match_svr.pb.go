@@ -109,6 +109,446 @@ func (x *Response) GetPong() string {
 	return ""
 }
 
+type DepthReq struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Market        string                 `protobuf:"bytes,1,opt,name=market,proto3" json:"market,omitempty"`
+	Levels        int32                  `protobuf:"varint,2,opt,name=levels,proto3" json:"levels,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DepthReq) Reset() {
+	*x = DepthReq{}
+	mi := &file_match_svr_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DepthReq) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DepthReq) ProtoMessage() {}
+
+func (x *DepthReq) ProtoReflect() protoreflect.Message {
+	mi := &file_match_svr_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DepthReq.ProtoReflect.Descriptor instead.
+func (*DepthReq) Descriptor() ([]byte, []int) {
+	return file_match_svr_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *DepthReq) GetMarket() string {
+	if x != nil {
+		return x.Market
+	}
+	return ""
+}
+
+func (x *DepthReq) GetLevels() int32 {
+	if x != nil {
+		return x.Levels
+	}
+	return 0
+}
+
+type DepthLevel struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Price         string                 `protobuf:"bytes,1,opt,name=price,proto3" json:"price,omitempty"`
+	Total         string                 `protobuf:"bytes,2,opt,name=total,proto3" json:"total,omitempty"`
+	Cumulative    string                 `protobuf:"bytes,3,opt,name=cumulative,proto3" json:"cumulative,omitempty"`
+	Orders        int64                  `protobuf:"varint,4,opt,name=orders,proto3" json:"orders,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DepthLevel) Reset() {
+	*x = DepthLevel{}
+	mi := &file_match_svr_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DepthLevel) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DepthLevel) ProtoMessage() {}
+
+func (x *DepthLevel) ProtoReflect() protoreflect.Message {
+	mi := &file_match_svr_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DepthLevel.ProtoReflect.Descriptor instead.
+func (*DepthLevel) Descriptor() ([]byte, []int) {
+	return file_match_svr_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *DepthLevel) GetPrice() string {
+	if x != nil {
+		return x.Price
+	}
+	return ""
+}
+
+func (x *DepthLevel) GetTotal() string {
+	if x != nil {
+		return x.Total
+	}
+	return ""
+}
+
+func (x *DepthLevel) GetCumulative() string {
+	if x != nil {
+		return x.Cumulative
+	}
+	return ""
+}
+
+func (x *DepthLevel) GetOrders() int64 {
+	if x != nil {
+		return x.Orders
+	}
+	return 0
+}
+
+type TradeTick struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TradeId       int64                  `protobuf:"varint,1,opt,name=trade_id,json=tradeId,proto3" json:"trade_id,omitempty"`
+	Price         string                 `protobuf:"bytes,2,opt,name=price,proto3" json:"price,omitempty"`
+	Amount        string                 `protobuf:"bytes,3,opt,name=amount,proto3" json:"amount,omitempty"`
+	QuoteAmount   string                 `protobuf:"bytes,4,opt,name=quote_amount,json=quoteAmount,proto3" json:"quote_amount,omitempty"`
+	TakerSide     string                 `protobuf:"bytes,5,opt,name=taker_side,json=takerSide,proto3" json:"taker_side,omitempty"`
+	TakerOrder    string                 `protobuf:"bytes,6,opt,name=taker_order,json=takerOrder,proto3" json:"taker_order,omitempty"`
+	MakerOrder    string                 `protobuf:"bytes,7,opt,name=maker_order,json=makerOrder,proto3" json:"maker_order,omitempty"`
+	TimeMs        int64                  `protobuf:"varint,8,opt,name=time_ms,json=timeMs,proto3" json:"time_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TradeTick) Reset() {
+	*x = TradeTick{}
+	mi := &file_match_svr_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TradeTick) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TradeTick) ProtoMessage() {}
+
+func (x *TradeTick) ProtoReflect() protoreflect.Message {
+	mi := &file_match_svr_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TradeTick.ProtoReflect.Descriptor instead.
+func (*TradeTick) Descriptor() ([]byte, []int) {
+	return file_match_svr_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *TradeTick) GetTradeId() int64 {
+	if x != nil {
+		return x.TradeId
+	}
+	return 0
+}
+
+func (x *TradeTick) GetPrice() string {
+	if x != nil {
+		return x.Price
+	}
+	return ""
+}
+
+func (x *TradeTick) GetAmount() string {
+	if x != nil {
+		return x.Amount
+	}
+	return ""
+}
+
+func (x *TradeTick) GetQuoteAmount() string {
+	if x != nil {
+		return x.QuoteAmount
+	}
+	return ""
+}
+
+func (x *TradeTick) GetTakerSide() string {
+	if x != nil {
+		return x.TakerSide
+	}
+	return ""
+}
+
+func (x *TradeTick) GetTakerOrder() string {
+	if x != nil {
+		return x.TakerOrder
+	}
+	return ""
+}
+
+func (x *TradeTick) GetMakerOrder() string {
+	if x != nil {
+		return x.MakerOrder
+	}
+	return ""
+}
+
+func (x *TradeTick) GetTimeMs() int64 {
+	if x != nil {
+		return x.TimeMs
+	}
+	return 0
+}
+
+type DepthSnapshot struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Market        string                 `protobuf:"bytes,1,opt,name=market,proto3" json:"market,omitempty"`
+	TimestampMs   int64                  `protobuf:"varint,2,opt,name=timestamp_ms,json=timestampMs,proto3" json:"timestamp_ms,omitempty"`
+	Sequence      int64                  `protobuf:"varint,3,opt,name=sequence,proto3" json:"sequence,omitempty"`
+	TotalOrders   int64                  `protobuf:"varint,4,opt,name=total_orders,json=totalOrders,proto3" json:"total_orders,omitempty"`
+	BestBid       string                 `protobuf:"bytes,5,opt,name=best_bid,json=bestBid,proto3" json:"best_bid,omitempty"`
+	BestAsk       string                 `protobuf:"bytes,6,opt,name=best_ask,json=bestAsk,proto3" json:"best_ask,omitempty"`
+	Spread        string                 `protobuf:"bytes,7,opt,name=spread,proto3" json:"spread,omitempty"`
+	MidPrice      string                 `protobuf:"bytes,8,opt,name=mid_price,json=midPrice,proto3" json:"mid_price,omitempty"`
+	Bids          []*DepthLevel          `protobuf:"bytes,9,rep,name=bids,proto3" json:"bids,omitempty"`
+	Asks          []*DepthLevel          `protobuf:"bytes,10,rep,name=asks,proto3" json:"asks,omitempty"`
+	Trades        []*TradeTick           `protobuf:"bytes,11,rep,name=trades,proto3" json:"trades,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DepthSnapshot) Reset() {
+	*x = DepthSnapshot{}
+	mi := &file_match_svr_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DepthSnapshot) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DepthSnapshot) ProtoMessage() {}
+
+func (x *DepthSnapshot) ProtoReflect() protoreflect.Message {
+	mi := &file_match_svr_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DepthSnapshot.ProtoReflect.Descriptor instead.
+func (*DepthSnapshot) Descriptor() ([]byte, []int) {
+	return file_match_svr_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *DepthSnapshot) GetMarket() string {
+	if x != nil {
+		return x.Market
+	}
+	return ""
+}
+
+func (x *DepthSnapshot) GetTimestampMs() int64 {
+	if x != nil {
+		return x.TimestampMs
+	}
+	return 0
+}
+
+func (x *DepthSnapshot) GetSequence() int64 {
+	if x != nil {
+		return x.Sequence
+	}
+	return 0
+}
+
+func (x *DepthSnapshot) GetTotalOrders() int64 {
+	if x != nil {
+		return x.TotalOrders
+	}
+	return 0
+}
+
+func (x *DepthSnapshot) GetBestBid() string {
+	if x != nil {
+		return x.BestBid
+	}
+	return ""
+}
+
+func (x *DepthSnapshot) GetBestAsk() string {
+	if x != nil {
+		return x.BestAsk
+	}
+	return ""
+}
+
+func (x *DepthSnapshot) GetSpread() string {
+	if x != nil {
+		return x.Spread
+	}
+	return ""
+}
+
+func (x *DepthSnapshot) GetMidPrice() string {
+	if x != nil {
+		return x.MidPrice
+	}
+	return ""
+}
+
+func (x *DepthSnapshot) GetBids() []*DepthLevel {
+	if x != nil {
+		return x.Bids
+	}
+	return nil
+}
+
+func (x *DepthSnapshot) GetAsks() []*DepthLevel {
+	if x != nil {
+		return x.Asks
+	}
+	return nil
+}
+
+func (x *DepthSnapshot) GetTrades() []*TradeTick {
+	if x != nil {
+		return x.Trades
+	}
+	return nil
+}
+
+type DepthResp struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ready         bool                   `protobuf:"varint,1,opt,name=ready,proto3" json:"ready,omitempty"`
+	Data          *DepthSnapshot         `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DepthResp) Reset() {
+	*x = DepthResp{}
+	mi := &file_match_svr_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DepthResp) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DepthResp) ProtoMessage() {}
+
+func (x *DepthResp) ProtoReflect() protoreflect.Message {
+	mi := &file_match_svr_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DepthResp.ProtoReflect.Descriptor instead.
+func (*DepthResp) Descriptor() ([]byte, []int) {
+	return file_match_svr_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *DepthResp) GetReady() bool {
+	if x != nil {
+		return x.Ready
+	}
+	return false
+}
+
+func (x *DepthResp) GetData() *DepthSnapshot {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+type MarketsResp struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Markets       []string               `protobuf:"bytes,1,rep,name=markets,proto3" json:"markets,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MarketsResp) Reset() {
+	*x = MarketsResp{}
+	mi := &file_match_svr_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MarketsResp) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MarketsResp) ProtoMessage() {}
+
+func (x *MarketsResp) ProtoReflect() protoreflect.Message {
+	mi := &file_match_svr_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MarketsResp.ProtoReflect.Descriptor instead.
+func (*MarketsResp) Descriptor() ([]byte, []int) {
+	return file_match_svr_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *MarketsResp) GetMarkets() []string {
+	if x != nil {
+		return x.Markets
+	}
+	return nil
+}
+
 var File_match_svr_proto protoreflect.FileDescriptor
 
 const file_match_svr_proto_rawDesc = "" +
@@ -117,9 +557,53 @@ const file_match_svr_proto_rawDesc = "" +
 	"\aRequest\x12\x12\n" +
 	"\x04ping\x18\x01 \x01(\tR\x04ping\"\x1e\n" +
 	"\bResponse\x12\x12\n" +
-	"\x04pong\x18\x01 \x01(\tR\x04pong2<\n" +
+	"\x04pong\x18\x01 \x01(\tR\x04pong\":\n" +
+	"\bDepthReq\x12\x16\n" +
+	"\x06market\x18\x01 \x01(\tR\x06market\x12\x16\n" +
+	"\x06levels\x18\x02 \x01(\x05R\x06levels\"p\n" +
+	"\n" +
+	"DepthLevel\x12\x14\n" +
+	"\x05price\x18\x01 \x01(\tR\x05price\x12\x14\n" +
+	"\x05total\x18\x02 \x01(\tR\x05total\x12\x1e\n" +
+	"\n" +
+	"cumulative\x18\x03 \x01(\tR\n" +
+	"cumulative\x12\x16\n" +
+	"\x06orders\x18\x04 \x01(\x03R\x06orders\"\xf1\x01\n" +
+	"\tTradeTick\x12\x19\n" +
+	"\btrade_id\x18\x01 \x01(\x03R\atradeId\x12\x14\n" +
+	"\x05price\x18\x02 \x01(\tR\x05price\x12\x16\n" +
+	"\x06amount\x18\x03 \x01(\tR\x06amount\x12!\n" +
+	"\fquote_amount\x18\x04 \x01(\tR\vquoteAmount\x12\x1d\n" +
+	"\n" +
+	"taker_side\x18\x05 \x01(\tR\ttakerSide\x12\x1f\n" +
+	"\vtaker_order\x18\x06 \x01(\tR\n" +
+	"takerOrder\x12\x1f\n" +
+	"\vmaker_order\x18\a \x01(\tR\n" +
+	"makerOrder\x12\x17\n" +
+	"\atime_ms\x18\b \x01(\x03R\x06timeMs\"\xf8\x02\n" +
+	"\rDepthSnapshot\x12\x16\n" +
+	"\x06market\x18\x01 \x01(\tR\x06market\x12!\n" +
+	"\ftimestamp_ms\x18\x02 \x01(\x03R\vtimestampMs\x12\x1a\n" +
+	"\bsequence\x18\x03 \x01(\x03R\bsequence\x12!\n" +
+	"\ftotal_orders\x18\x04 \x01(\x03R\vtotalOrders\x12\x19\n" +
+	"\bbest_bid\x18\x05 \x01(\tR\abestBid\x12\x19\n" +
+	"\bbest_ask\x18\x06 \x01(\tR\abestAsk\x12\x16\n" +
+	"\x06spread\x18\a \x01(\tR\x06spread\x12\x1b\n" +
+	"\tmid_price\x18\b \x01(\tR\bmidPrice\x12)\n" +
+	"\x04bids\x18\t \x03(\v2\x15.match_svr.DepthLevelR\x04bids\x12)\n" +
+	"\x04asks\x18\n" +
+	" \x03(\v2\x15.match_svr.DepthLevelR\x04asks\x12,\n" +
+	"\x06trades\x18\v \x03(\v2\x14.match_svr.TradeTickR\x06trades\"O\n" +
+	"\tDepthResp\x12\x14\n" +
+	"\x05ready\x18\x01 \x01(\bR\x05ready\x12,\n" +
+	"\x04data\x18\x02 \x01(\v2\x18.match_svr.DepthSnapshotR\x04data\"'\n" +
+	"\vMarketsResp\x12\x18\n" +
+	"\amarkets\x18\x01 \x03(\tR\amarkets2\xad\x01\n" +
 	"\tMatch_svr\x12/\n" +
-	"\x04Ping\x12\x12.match_svr.Request\x1a\x13.match_svr.ResponseB\rZ\v./match_svrb\x06proto3"
+	"\x04Ping\x12\x12.match_svr.Request\x1a\x13.match_svr.Response\x125\n" +
+	"\bGetDepth\x12\x13.match_svr.DepthReq\x1a\x14.match_svr.DepthResp\x128\n" +
+	"\n" +
+	"GetMarkets\x12\x12.match_svr.Request\x1a\x16.match_svr.MarketsRespB\rZ\v./match_svrb\x06proto3"
 
 var (
 	file_match_svr_proto_rawDescOnce sync.Once
@@ -133,19 +617,33 @@ func file_match_svr_proto_rawDescGZIP() []byte {
 	return file_match_svr_proto_rawDescData
 }
 
-var file_match_svr_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_match_svr_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_match_svr_proto_goTypes = []any{
-	(*Request)(nil),  // 0: match_svr.Request
-	(*Response)(nil), // 1: match_svr.Response
+	(*Request)(nil),       // 0: match_svr.Request
+	(*Response)(nil),      // 1: match_svr.Response
+	(*DepthReq)(nil),      // 2: match_svr.DepthReq
+	(*DepthLevel)(nil),    // 3: match_svr.DepthLevel
+	(*TradeTick)(nil),     // 4: match_svr.TradeTick
+	(*DepthSnapshot)(nil), // 5: match_svr.DepthSnapshot
+	(*DepthResp)(nil),     // 6: match_svr.DepthResp
+	(*MarketsResp)(nil),   // 7: match_svr.MarketsResp
 }
 var file_match_svr_proto_depIdxs = []int32{
-	0, // 0: match_svr.Match_svr.Ping:input_type -> match_svr.Request
-	1, // 1: match_svr.Match_svr.Ping:output_type -> match_svr.Response
-	1, // [1:2] is the sub-list for method output_type
-	0, // [0:1] is the sub-list for method input_type
-	0, // [0:0] is the sub-list for extension type_name
-	0, // [0:0] is the sub-list for extension extendee
-	0, // [0:0] is the sub-list for field type_name
+	3, // 0: match_svr.DepthSnapshot.bids:type_name -> match_svr.DepthLevel
+	3, // 1: match_svr.DepthSnapshot.asks:type_name -> match_svr.DepthLevel
+	4, // 2: match_svr.DepthSnapshot.trades:type_name -> match_svr.TradeTick
+	5, // 3: match_svr.DepthResp.data:type_name -> match_svr.DepthSnapshot
+	0, // 4: match_svr.Match_svr.Ping:input_type -> match_svr.Request
+	2, // 5: match_svr.Match_svr.GetDepth:input_type -> match_svr.DepthReq
+	0, // 6: match_svr.Match_svr.GetMarkets:input_type -> match_svr.Request
+	1, // 7: match_svr.Match_svr.Ping:output_type -> match_svr.Response
+	6, // 8: match_svr.Match_svr.GetDepth:output_type -> match_svr.DepthResp
+	7, // 9: match_svr.Match_svr.GetMarkets:output_type -> match_svr.MarketsResp
+	7, // [7:10] is the sub-list for method output_type
+	4, // [4:7] is the sub-list for method input_type
+	4, // [4:4] is the sub-list for extension type_name
+	4, // [4:4] is the sub-list for extension extendee
+	0, // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_match_svr_proto_init() }
@@ -159,7 +657,7 @@ func file_match_svr_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_match_svr_proto_rawDesc), len(file_match_svr_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   2,
+			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

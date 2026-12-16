@@ -25,6 +25,10 @@ type MatchEngine struct {
 	tradeProducer mq.IProducer
 	// idGen 成交 ID 生成器（sonyflake），成交 ID 全局唯一
 	idGen *sonyflake.Sonyflake
+	// recentTrades 最近成交环形缓冲（展示用），只在撮合协程读写
+	recentTrades [tradeRingSize]mq.TradeMessage
+	tradeCount   int
+	tradeWrite   int
 }
 
 func NewMatchEngine(svcCtx *svc.ServiceContext, marketConf *config.MarketConfig,
@@ -62,16 +66,24 @@ func (m *MatchEngine) Match(ctx context.Context, order *Order) error {
 		}
 		oppositeOrder := priceLevelOrderList.First()
 		for !order.IsFilled() && oppositeOrder != nil {
-			filledAmount := decimal.Min(order.RemainAmount, oppositeOrder.RemainAmount)
+			// 订单额度单位：限价单与市价卖单为 base 数量；市价买单为 quote 预算
+			// （下单冻结 price*amount 或 market 的 amount），filledBase 受双约束
+			filledBase := decimal.Min(order.RemainAmount, oppositeOrder.RemainAmount)
+			takerCost := filledBase // taker 侧扣减量
+			if order.Type == consts.OrderTypeMarket && order.Side == consts.OrderSideBid {
+				// 市价买单：base 成交量 ≤ maker 余量 且 quote 成交额 ≤ 剩余预算
+				filledBase = decimal.Min(oppositeOrder.RemainAmount, order.RemainAmount.Div(bestPrice))
+				takerCost = filledBase.Mul(bestPrice)
+			}
 			// 先发成交消息（账本未动），失败即中止，重投后确定性重撮合
-			if err := m.emitTrade(ctx, order, oppositeOrder, bestPrice, filledAmount); err != nil {
+			if err := m.emitTrade(ctx, order, oppositeOrder, bestPrice, filledBase, takerCost); err != nil {
 				return err
 			}
-			// 对手剩余额度减掉
-			oppositeOrder.RemainAmount = oppositeOrder.RemainAmount.Sub(filledAmount)
-			priceLevelOrderList.SubTotalAmount(filledAmount)
-			// 自己订单额度减掉
-			order.RemainAmount = order.RemainAmount.Sub(filledAmount)
+			// 对手剩余额度减掉（base）
+			oppositeOrder.RemainAmount = oppositeOrder.RemainAmount.Sub(filledBase)
+			priceLevelOrderList.SubTotalAmount(filledBase)
+			// 自己订单额度减掉（市价买扣 quote 成交额，其余扣 base）
+			order.RemainAmount = order.RemainAmount.Sub(takerCost)
 			// 对手订单打满：移除，继续与同价位下一个订单撮合
 			if oppositeOrder.IsFilled() {
 				m.orderBook.RemoveOrder(oppositeOrder.OrderID)
@@ -80,8 +92,9 @@ func (m *MatchEngine) Match(ctx context.Context, order *Order) error {
 		}
 	}
 
-	if !order.IsFilled() {
-		// 没有完全成交，放到 orderbook 挂单
+	if !order.IsFilled() && order.Type == consts.OrderTypeLimit {
+		// 限价单没有完全成交，放到 orderbook 挂单；市价单剩余部分不能挂单
+		// （价格无意义，会污染盘口），剩余额度由上游按实际成交清算
 		m.orderBook.AddOrder(order)
 	}
 	return nil
@@ -90,7 +103,7 @@ func (m *MatchEngine) Match(ctx context.Context, order *Order) error {
 // emitTrade 构造并发送一笔成交消息。订单对 (taker_order_id, maker_order_id) 是天然去重键：
 // 每次成交必然打满一侧订单，同一对订单至多成交一次；撮合侧宕机重放会产生同订单对、
 // 新 trade_id 的重复消息，由下游唯一键去重。
-func (m *MatchEngine) emitTrade(ctx context.Context, taker, maker *Order, price, filledAmount decimal.Decimal) error {
+func (m *MatchEngine) emitTrade(ctx context.Context, taker, maker *Order, price, filledAmount, takerCost decimal.Decimal) error {
 	tid, err := m.idGen.NextID()
 	if err != nil {
 		return fmt.Errorf("gen trade id: %w", err)
@@ -104,7 +117,7 @@ func (m *MatchEngine) emitTrade(ctx context.Context, taker, maker *Order, price,
 		TakerOrderID: taker.OrderID,
 		TakerWallet:  taker.Wallet,
 		TakerSide:    taker.Side,
-		TakerRemain:  taker.RemainAmount.Sub(filledAmount),
+		TakerRemain:  taker.RemainAmount.Sub(takerCost),
 		MakerOrderID: maker.OrderID,
 		MakerWallet:  maker.Wallet,
 		MakerSide:    maker.Side,
@@ -118,13 +131,50 @@ func (m *MatchEngine) emitTrade(ctx context.Context, taker, maker *Order, price,
 	if err := m.tradeProducer.SendMessage(ctx, m.marketConf.Market, value); err != nil {
 		return fmt.Errorf("send trade %d: %w", tid, err)
 	}
+	m.recordTrade(trade)
 	logc.Infof(ctx, "trade emitted, tradeId: %v, market: %v, price: %v, amount: %v, taker: %v, maker: %v",
 		tid, trade.Market, price.String(), filledAmount.String(), trade.TakerOrderID, trade.MakerOrderID)
 	return nil
 }
 
-// canMatch 价格是否可成交：买单要卖价更低，卖单要买价更高
+// recordTrade 成功发出 Kafka 后记入环形缓冲，供深度快照携带最近成交
+func (m *MatchEngine) recordTrade(trade mq.TradeMessage) {
+	m.recentTrades[m.tradeWrite] = trade
+	m.tradeWrite = (m.tradeWrite + 1) % len(m.recentTrades)
+	if m.tradeCount < len(m.recentTrades) {
+		m.tradeCount++
+	}
+}
+
+// RecentTrades 返回最近 n 笔成交，最新在前（只读，须在撮合协程调用）
+func (m *MatchEngine) RecentTrades(n int) []TradeTick {
+	if n > m.tradeCount {
+		n = m.tradeCount
+	}
+	ticks := make([]TradeTick, 0, n)
+	// 环形缓冲：从写入位置往前回退即最新 → 最旧
+	for i := 1; i <= n; i++ {
+		idx := (m.tradeWrite - i + len(m.recentTrades)) % len(m.recentTrades)
+		t := m.recentTrades[idx]
+		ticks = append(ticks, TradeTick{
+			TradeID:     t.TradeID,
+			Price:       t.Price.String(),
+			Amount:      t.Amount.String(),
+			QuoteAmount: t.QuoteAmount.String(),
+			TakerSide:   t.TakerSide.String(),
+			TakerOrder:  t.TakerOrderID,
+			MakerOrder:  t.MakerOrderID,
+			TimeMs:      t.TradeTime,
+		})
+	}
+	return ticks
+}
+
+// canMatch 价格是否可成交：市价单不限价；限价买单要卖价更低，限价卖单要买价更高
 func (m *MatchEngine) canMatch(order *Order, oppositePrice decimal.Decimal) bool {
+	if order.Type == consts.OrderTypeMarket {
+		return true
+	}
 	if order.Side == consts.OrderSideBid {
 		// 买单，希望卖家越便宜越好
 		return oppositePrice.Compare(order.Price) <= 0

@@ -1,5 +1,5 @@
 Name: matchsvr.rpc
-ListenOn: 0.0.0.0:8080
+ListenOn: 0.0.0.0:8083
 # Etcd:
 #   Hosts:
 #   - 127.0.0.1:2379
@@ -14,3 +14,6 @@ Kafka:
   TradeTopic: match_trade
 Markets:
   - Market: BTC-USDC
+
+# 定时快照间隔（秒），深度可视化按此频率刷新
+SnapshotIntervalSecs: 2

@@ -14,11 +14,21 @@ import (
 )
 
 type (
-	Request  = match_svr.Request
-	Response = match_svr.Response
+	DepthLevel    = match_svr.DepthLevel
+	DepthReq      = match_svr.DepthReq
+	DepthResp     = match_svr.DepthResp
+	DepthSnapshot = match_svr.DepthSnapshot
+	MarketsResp   = match_svr.MarketsResp
+	Request       = match_svr.Request
+	Response      = match_svr.Response
+	TradeTick     = match_svr.TradeTick
 
 	MatchSvr interface {
 		Ping(ctx context.Context, in *Request, opts ...grpc.CallOption) (*Response, error)
+		// GetDepth 展示用深度快照（内存 DepthHub 最新一份）
+		GetDepth(ctx context.Context, in *DepthReq, opts ...grpc.CallOption) (*DepthResp, error)
+		// GetMarkets 引擎承载的市场列表
+		GetMarkets(ctx context.Context, in *Request, opts ...grpc.CallOption) (*MarketsResp, error)
 	}
 
 	defaultMatchSvr struct {
@@ -35,4 +45,16 @@ func NewMatchSvr(cli zrpc.Client) MatchSvr {
 func (m *defaultMatchSvr) Ping(ctx context.Context, in *Request, opts ...grpc.CallOption) (*Response, error) {
 	client := match_svr.NewMatchSvrClient(m.cli.Conn())
 	return client.Ping(ctx, in, opts...)
+}
+
+// GetDepth 展示用深度快照（内存 DepthHub 最新一份）
+func (m *defaultMatchSvr) GetDepth(ctx context.Context, in *DepthReq, opts ...grpc.CallOption) (*DepthResp, error) {
+	client := match_svr.NewMatchSvrClient(m.cli.Conn())
+	return client.GetDepth(ctx, in, opts...)
+}
+
+// GetMarkets 引擎承载的市场列表
+func (m *defaultMatchSvr) GetMarkets(ctx context.Context, in *Request, opts ...grpc.CallOption) (*MarketsResp, error) {
+	client := match_svr.NewMatchSvrClient(m.cli.Conn())
+	return client.GetMarkets(ctx, in, opts...)
 }

@@ -7,6 +7,15 @@ type Config struct {
 	MatchSvrConfig
 	// Kafka 成交消息投递配置
 	Kafka KafkaConfig
+	// SnapshotIntervalSecs 定时快照间隔（秒），深度可视化按此频率刷新
+	SnapshotIntervalSecs int `json:",default=10"`
+	// Visual 深度可视化 HTTP 配置
+	Visual VisualConfig
+}
+
+type VisualConfig struct {
+	// Port 可视化 HTTP 监听端口（gRPC 占 8080）
+	Port int `json:",default=8081"`
 }
 
 type MatchSvrConfig struct {

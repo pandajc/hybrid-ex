@@ -14,14 +14,24 @@ import (
 )
 
 type (
-	CreateOrderRequest  = trade_svr.CreateOrderRequest
-	CreateOrderResponse = trade_svr.CreateOrderResponse
-	Request             = trade_svr.Request
-	Response            = trade_svr.Response
+	CreateOrderRequest    = trade_svr.CreateOrderRequest
+	CreateOrderResponse   = trade_svr.CreateOrderResponse
+	RecentSettlement      = trade_svr.RecentSettlement
+	RecentSettlementsReq  = trade_svr.RecentSettlementsReq
+	RecentSettlementsResp = trade_svr.RecentSettlementsResp
+	RecentTrade           = trade_svr.RecentTrade
+	RecentTradesReq       = trade_svr.RecentTradesReq
+	RecentTradesResp      = trade_svr.RecentTradesResp
+	Request               = trade_svr.Request
+	Response              = trade_svr.Response
 
 	TradeSvr interface {
 		Ping(ctx context.Context, in *Request, opts ...grpc.CallOption) (*Response, error)
 		CreateOrder(ctx context.Context, in *CreateOrderRequest, opts ...grpc.CallOption) (*CreateOrderResponse, error)
+		// GetRecentTrades 最近成交流水（trade_tab 按 trade_time 降序）
+		GetRecentTrades(ctx context.Context, in *RecentTradesReq, opts ...grpc.CallOption) (*RecentTradesResp, error)
+		// GetRecentSettlements 最近链上结算（上链未实现，当前由 trade-svr 生成 mock）
+		GetRecentSettlements(ctx context.Context, in *RecentSettlementsReq, opts ...grpc.CallOption) (*RecentSettlementsResp, error)
 	}
 
 	defaultTradeSvr struct {
@@ -43,4 +53,16 @@ func (m *defaultTradeSvr) Ping(ctx context.Context, in *Request, opts ...grpc.Ca
 func (m *defaultTradeSvr) CreateOrder(ctx context.Context, in *CreateOrderRequest, opts ...grpc.CallOption) (*CreateOrderResponse, error) {
 	client := trade_svr.NewTradeSvrClient(m.cli.Conn())
 	return client.CreateOrder(ctx, in, opts...)
+}
+
+// GetRecentTrades 最近成交流水（trade_tab 按 trade_time 降序）
+func (m *defaultTradeSvr) GetRecentTrades(ctx context.Context, in *RecentTradesReq, opts ...grpc.CallOption) (*RecentTradesResp, error) {
+	client := trade_svr.NewTradeSvrClient(m.cli.Conn())
+	return client.GetRecentTrades(ctx, in, opts...)
+}
+
+// GetRecentSettlements 最近链上结算（上链未实现，当前由 trade-svr 生成 mock）
+func (m *defaultTradeSvr) GetRecentSettlements(ctx context.Context, in *RecentSettlementsReq, opts ...grpc.CallOption) (*RecentSettlementsResp, error) {
+	client := trade_svr.NewTradeSvrClient(m.cli.Conn())
+	return client.GetRecentSettlements(ctx, in, opts...)
 }

@@ -53,6 +53,8 @@ type TradeClearing struct {
 	makerRate, takerRate decimal.Decimal
 	// idemTTL Redis 清算幂等键 TTL
 	idemTTL time.Duration
+	// orderNotFoundTimeout 订单回写 not found 的重试超时：超时升级为确定性失败
+	orderNotFoundTimeout time.Duration
 }
 
 func NewTradeClearing(ctx context.Context, svcCtx *svc.ServiceContext, tradeDAO dao.TradeDAO,
@@ -69,14 +71,15 @@ func NewTradeClearing(ctx context.Context, svcCtx *svc.ServiceContext, tradeDAO 
 		return nil, fmt.Errorf("fee rate must be non-negative, maker: %v, taker: %v", makerRate, takerRate)
 	}
 	return &TradeClearing{
-		ctx:       ctx,
-		svcCtx:    svcCtx,
-		tradeDAO:  tradeDAO,
-		opDAO:     opDAO,
-		orderDAO:  orderDAO,
-		makerRate: makerRate,
-		takerRate: takerRate,
-		idemTTL:   svcCtx.Config.Clear.IdemTTL,
+		ctx:                  ctx,
+		svcCtx:               svcCtx,
+		tradeDAO:             tradeDAO,
+		opDAO:                opDAO,
+		orderDAO:             orderDAO,
+		makerRate:            makerRate,
+		takerRate:            takerRate,
+		idemTTL:              svcCtx.Config.Clear.IdemTTL,
+		orderNotFoundTimeout: svcCtx.Config.Clear.OrderNotFoundTimeout,
 	}, nil
 }
 
@@ -301,6 +304,9 @@ func (c *TradeClearing) applyOrders(ctx context.Context, row *dao.Trade) error {
 		takerStatus = consts.OrderStatusFilled
 	}
 	if err := c.orderDAO.UpdateRemainAndStatus(ctx, row.TakerOrderID, row.TakerRemain, takerStatus); err != nil {
+		if err := c.classifyOrderNotFound(ctx, row, row.TakerOrderID, err); err != nil {
+			return err
+		}
 		return fmt.Errorf("update taker order %s: %w", row.TakerOrderID, err)
 	}
 	makerStatus := consts.OrderStatusPartialFilled
@@ -308,9 +314,35 @@ func (c *TradeClearing) applyOrders(ctx context.Context, row *dao.Trade) error {
 		makerStatus = consts.OrderStatusFilled
 	}
 	if err := c.orderDAO.UpdateRemainAndStatus(ctx, row.MakerOrderID, row.MakerRemain, makerStatus); err != nil {
+		if err := c.classifyOrderNotFound(ctx, row, row.MakerOrderID, err); err != nil {
+			return err
+		}
 		return fmt.Errorf("update maker order %s: %w", row.MakerOrderID, err)
 	}
 	return nil
+}
+
+// classifyOrderNotFound 订单回写 not found 的分类处理：
+// 窗口内视为 relay 落库竞态，返回 nil 交由调用方按瞬时错误重试；
+// 超过 OrderNotFoundTimeout 说明订单数据缺失（丢失/误删），无限重试会堵死分区，
+// 升级为确定性失败：成交置「清算失败待人工」并返回 ErrClearBusiness（消费端
+// 照常 commit、告警人工处理；人工补齐订单后把 clear_status 重置回清算中，
+// 由补偿扫描续作）。
+func (c *TradeClearing) classifyOrderNotFound(ctx context.Context, row *dao.Trade, orderId string, cause error) error {
+	if !errors.Is(cause, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	if time.Since(row.CreatedAt) < c.orderNotFoundTimeout {
+		// 竞态窗口内，订单尚未被 relay 落库，继续重试
+		return nil
+	}
+	cause = fmt.Errorf("order %s not found after %v since trade inserted: %w", orderId, c.orderNotFoundTimeout, cause)
+	if err := c.tradeDAO.MarkClearFailed(ctx, row.TradeID, cause); err != nil {
+		return fmt.Errorf("mark clear failed trade %d: %w", row.TradeID, err)
+	}
+	logc.Errorf(ctx, "TRADE CLEAR MANUAL FIX REQUIRED: order not found timeout, tradeId: %v, orderId: %s, insertAt: %v, cause: %v",
+		row.TradeID, orderId, row.CreatedAt, cause)
+	return ErrClearBusiness
 }
 
 // sellerOf 返回卖方（ask 侧）的钱包与订单号

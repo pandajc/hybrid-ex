@@ -25,11 +25,11 @@ func InitializeApp(ctx context.Context) (*app.App, error) {
 		var zero *app.App
 		return zero, err0
 	}
-	tradeSvrServer := kessoku.Provide(server.NewTradeSvrServer).Fn()(serviceContext)
 	db := serviceContext.Db
-	orderDAO := kessoku.Bind[dao.OrderDAO](kessoku.Provide(dao.NewOrderDAO)).Fn()(db)
 	tradeDAO := kessoku.Bind[dao.TradeDAO](kessoku.Provide(dao.NewTradeDAO)).Fn()(db)
+	orderDAO := kessoku.Bind[dao.OrderDAO](kessoku.Provide(dao.NewOrderDAO)).Fn()(db)
 	clearOpDAO := kessoku.Bind[dao.ClearOpDAO](kessoku.Provide(dao.NewClearOpDAO)).Fn()(db)
+	tradeSvrServer := kessoku.Provide(server.NewTradeSvrServer).Fn()(serviceContext, tradeDAO)
 	var err1 error
 	outboxRelay, err1 := kessoku.Provide(logic.NewOutboxRelay).Fn()(serviceContext, orderDAO)
 	if err1 != nil {

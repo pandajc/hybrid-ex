@@ -53,6 +53,8 @@ func NewApp(ctx context.Context, svcCtx *svc.ServiceContext) *App {
 func (a *App) Run(ctx context.Context) error {
 
 	a.matchConsumer.Start(ctx)
-	a.snapshotProcessor.Start()
+	// Start 内部 for range ticker.C 会阻塞当前协程，必须放后台，
+	// 否则 main 卡死在这里，gRPC 起不来
+	go a.snapshotProcessor.Start()
 	return nil
 }

@@ -59,6 +59,9 @@ type TradeDAO interface {
 	// FindClearedTrades 查询清算完成（clear_status=清算完成）的成交，按 trade_id 升序，
 	// limit 限制单批数量；供 chain-svr 提取待上链结算数据
 	FindClearedTrades(ctx context.Context, limit int) ([]*Trade, error)
+	// FindRecentTrades 按市场查询最近成交（trade_time 降序），供 api-svr 展示成交流水；
+	// market 为空则不过滤
+	FindRecentTrades(ctx context.Context, market string, limit int) ([]*Trade, error)
 }
 
 type tradeDAO struct {
@@ -129,6 +132,15 @@ func (d *tradeDAO) FindUnclearTrades(ctx context.Context, staleBefore time.Time,
 }
 
 // FindClearedTrades 查询清算完成的成交（按 trade_id 升序）
+func (d *tradeDAO) FindRecentTrades(ctx context.Context, market string, limit int) ([]*Trade, error) {
+	t := d.q.TradeTab
+	stmt := t.WithContext(ctx)
+	if market != "" {
+		stmt = stmt.Where(t.Market.Eq(market))
+	}
+	return stmt.Order(t.TradeTime.Desc()).Limit(limit).Find()
+}
+
 func (d *tradeDAO) FindClearedTrades(ctx context.Context, limit int) ([]*Trade, error) {
 	t := d.q.TradeTab
 	return t.WithContext(ctx).

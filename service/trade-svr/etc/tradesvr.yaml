@@ -1,5 +1,5 @@
 Name: tradesvr.rpc
-ListenOn: 0.0.0.0:8081
+ListenOn: 0.0.0.0:8082
 # Etcd:
 #   Hosts:
 #   - 127.0.0.1:2379
@@ -30,3 +30,4 @@ Trade:
   NonceTTL: 1h
   ShardID: "0"
   FromSettled: true
+

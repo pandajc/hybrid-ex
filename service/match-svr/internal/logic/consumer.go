@@ -17,6 +17,7 @@ const (
 )
 
 type MatchConsumer struct {
+	svcCtx            *svc.ServiceContext
 	ConsumerMetas     map[string]*ConsumerMeta
 	SnapshotProcessor *SnapshotProcessor
 	// topic -> partion -> offset
@@ -62,6 +63,7 @@ func NewMatchConsumer(ctx context.Context,
 	offsets = checkAndFillOffsetsMap(topics, markets, offsets)
 	metas := initConsumerMetas(ctx, svcCtx, offsets)
 	return &MatchConsumer{
+		svcCtx:            svcCtx,
 		ConsumerMetas:     metas,
 		SnapshotProcessor: snapshotProcessor,
 		offsets:           offsets,
@@ -218,8 +220,29 @@ func (c *MatchConsumer) process(ctx context.Context) {
 	}
 }
 
+// doPersistOrderBooks 定时快照信号触发（撮合协程内）：持久化订单簿快照，
+// 同时聚合展示用深度快照发布到 DepthHub 供可视化轮询
 func (c *MatchConsumer) doPersistOrderBooks(ctx context.Context) {
-	c.SnapshotProcessor.PersistAllOrderBook(ctx, c.matchEnginePool.GetAllOrderBooks(), c.offsets)
+	engines := c.matchEnginePool.GetAllEngines()
+	c.SnapshotProcessor.PersistAllOrderBook(ctx, orderBooksOf(engines), c.offsets)
+	c.publishDepths(engines)
+}
+
+// publishDepths 聚合每市场展示快照并发布，DepthHub 侧只读
+func (c *MatchConsumer) publishDepths(engines []*MatchEngine) {
+	for _, e := range engines {
+		snap := buildDepthSnapshot(e.orderBook, e.RecentTrades(depthMaxTrades))
+		c.svcCtx.DepthHub.Publish(snap)
+	}
+}
+
+// orderBooksOf 取引擎的订单簿引用，供快照持久化
+func orderBooksOf(engines []*MatchEngine) []*OrderBook {
+	books := make([]*OrderBook, 0, len(engines))
+	for _, e := range engines {
+		books = append(books, e.orderBook)
+	}
+	return books
 }
 
 func (c *MatchConsumer) processMsg(ctx context.Context, msg *mq.MqMessage) error {

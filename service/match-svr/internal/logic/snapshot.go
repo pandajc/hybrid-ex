@@ -4,11 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"hybrid-ex/service/match-svr/internal/svc"
 	"time"
+
+	"hybrid-ex/common/consts"
+	"hybrid-ex/service/match-svr/internal/svc"
 
 	"github.com/zeromicro/go-zero/core/logc"
 )
+
+// snapshotKeepCount 快照保留条数：恢复只读最新一条（LINDEX 0），
+// 多留两条防最新一条写坏时无回退
+const snapshotKeepCount = 3
 
 type SnapshotProcessor struct {
 	svcCtx                    *svc.ServiceContext
@@ -17,13 +23,16 @@ type SnapshotProcessor struct {
 }
 
 func NewSnapshotProcessor(svcCtx *svc.ServiceContext) *SnapshotProcessor {
+	// SnapshotPersistSignalChan 必须初始化：nil channel 发送/接收都会永久阻塞，
+	// 会导致定时快照从未触发（无缓冲：与消费循环同步会合，保持订单簿单线程操作）
 	return &SnapshotProcessor{
-		svcCtx: svcCtx,
+		svcCtx:                    svcCtx,
+		SnapshotPersistSignalChan: make(chan struct{}),
 	}
 }
 
 func (sp *SnapshotProcessor) Start() {
-	sp.ticker = time.NewTicker(time.Second * 10)
+	sp.ticker = time.NewTicker(time.Duration(sp.svcCtx.Config.SnapshotIntervalSecs) * time.Second)
 	for range sp.ticker.C {
 		// 触发信号，放到chan里，和下单 取消订单 竞争，保持单线程操作订单簿
 		sp.SnapshotPersistSignalChan <- struct{}{}
@@ -50,8 +59,8 @@ func (sp *SnapshotProcessor) persistOrderBook(ctx context.Context, orderBook *Or
 		logc.Errorf(ctx, "Process rdb.Lpush err: %v", err)
 		return err
 	}
-	// 删除多余的
-	err = rdb.LtrimCtx(ctx, key, 0, 100)
+	// 删除多余的，只保留最近 snapshotKeepCount 条
+	err = rdb.LtrimCtx(ctx, key, 0, snapshotKeepCount-1)
 	if err != nil {
 		logc.Errorf(ctx, "Process rdb.Ltrim err: %v", err)
 		return err
@@ -71,7 +80,7 @@ func (sp *SnapshotProcessor) PersistAllOrderBook(ctx context.Context, orderBooks
 }
 
 func (sp *SnapshotProcessor) buildSnapshotKey(market string) string {
-	return fmt.Sprintf("last_snapshot:%s", market)
+	return fmt.Sprintf(consts.RedisKeyOrderBookSnapshot, market)
 }
 
 func (sp *SnapshotProcessor) Restore(ctx context.Context, market string) (*OrderBookSnapshot, error) {

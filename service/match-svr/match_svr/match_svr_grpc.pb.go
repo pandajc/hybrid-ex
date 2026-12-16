@@ -19,7 +19,9 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	MatchSvr_Ping_FullMethodName = "/match_svr.Match_svr/Ping"
+	MatchSvr_Ping_FullMethodName       = "/match_svr.Match_svr/Ping"
+	MatchSvr_GetDepth_FullMethodName   = "/match_svr.Match_svr/GetDepth"
+	MatchSvr_GetMarkets_FullMethodName = "/match_svr.Match_svr/GetMarkets"
 )
 
 // MatchSvrClient is the client API for MatchSvr service.
@@ -27,6 +29,10 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type MatchSvrClient interface {
 	Ping(ctx context.Context, in *Request, opts ...grpc.CallOption) (*Response, error)
+	// GetDepth 展示用深度快照（内存 DepthHub 最新一份）
+	GetDepth(ctx context.Context, in *DepthReq, opts ...grpc.CallOption) (*DepthResp, error)
+	// GetMarkets 引擎承载的市场列表
+	GetMarkets(ctx context.Context, in *Request, opts ...grpc.CallOption) (*MarketsResp, error)
 }
 
 type matchSvrClient struct {
@@ -47,11 +53,35 @@ func (c *matchSvrClient) Ping(ctx context.Context, in *Request, opts ...grpc.Cal
 	return out, nil
 }
 
+func (c *matchSvrClient) GetDepth(ctx context.Context, in *DepthReq, opts ...grpc.CallOption) (*DepthResp, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DepthResp)
+	err := c.cc.Invoke(ctx, MatchSvr_GetDepth_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *matchSvrClient) GetMarkets(ctx context.Context, in *Request, opts ...grpc.CallOption) (*MarketsResp, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MarketsResp)
+	err := c.cc.Invoke(ctx, MatchSvr_GetMarkets_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // MatchSvrServer is the server API for MatchSvr service.
 // All implementations must embed UnimplementedMatchSvrServer
 // for forward compatibility.
 type MatchSvrServer interface {
 	Ping(context.Context, *Request) (*Response, error)
+	// GetDepth 展示用深度快照（内存 DepthHub 最新一份）
+	GetDepth(context.Context, *DepthReq) (*DepthResp, error)
+	// GetMarkets 引擎承载的市场列表
+	GetMarkets(context.Context, *Request) (*MarketsResp, error)
 	mustEmbedUnimplementedMatchSvrServer()
 }
 
@@ -64,6 +94,12 @@ type UnimplementedMatchSvrServer struct{}
 
 func (UnimplementedMatchSvrServer) Ping(context.Context, *Request) (*Response, error) {
 	return nil, status.Error(codes.Unimplemented, "method Ping not implemented")
+}
+func (UnimplementedMatchSvrServer) GetDepth(context.Context, *DepthReq) (*DepthResp, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetDepth not implemented")
+}
+func (UnimplementedMatchSvrServer) GetMarkets(context.Context, *Request) (*MarketsResp, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetMarkets not implemented")
 }
 func (UnimplementedMatchSvrServer) mustEmbedUnimplementedMatchSvrServer() {}
 func (UnimplementedMatchSvrServer) testEmbeddedByValue()                  {}
@@ -104,6 +140,42 @@ func _MatchSvr_Ping_Handler(srv interface{}, ctx context.Context, dec func(inter
 	return interceptor(ctx, in, info, handler)
 }
 
+func _MatchSvr_GetDepth_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DepthReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MatchSvrServer).GetDepth(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MatchSvr_GetDepth_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MatchSvrServer).GetDepth(ctx, req.(*DepthReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MatchSvr_GetMarkets_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(Request)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MatchSvrServer).GetMarkets(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MatchSvr_GetMarkets_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MatchSvrServer).GetMarkets(ctx, req.(*Request))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // MatchSvr_ServiceDesc is the grpc.ServiceDesc for MatchSvr service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -114,6 +186,14 @@ var MatchSvr_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Ping",
 			Handler:    _MatchSvr_Ping_Handler,
+		},
+		{
+			MethodName: "GetDepth",
+			Handler:    _MatchSvr_GetDepth_Handler,
+		},
+		{
+			MethodName: "GetMarkets",
+			Handler:    _MatchSvr_GetMarkets_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

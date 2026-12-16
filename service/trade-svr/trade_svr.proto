@@ -30,7 +30,45 @@ message CreateOrderResponse {
   string status = 2;
 }
 
+
+message RecentTradesReq {
+  string market = 1;
+  int32 limit = 2;
+}
+
+message RecentTrade {
+  int64 trade_id = 1;
+  int64 trade_time_ms = 2;
+  string price = 3;
+  string amount = 4;
+  string quote_amount = 5;
+  string taker_side = 6;
+}
+
+message RecentTradesResp {
+  repeated RecentTrade trades = 1;
+}
+
+message RecentSettlementsReq {
+  string market = 1;
+  int32 limit = 2;
+}
+
+message RecentSettlement {
+  int64 trade_id = 1;
+  int64 settled_time_ms = 2;
+  string tx_hash = 3;
+}
+
+message RecentSettlementsResp {
+  repeated RecentSettlement settlements = 1;
+}
+
 service Trade_svr {
   rpc Ping(Request) returns(Response);
   rpc CreateOrder(CreateOrderRequest) returns(CreateOrderResponse);
+  // GetRecentTrades 最近成交流水（trade_tab 按 trade_time 降序）
+  rpc GetRecentTrades(RecentTradesReq) returns(RecentTradesResp);
+  // GetRecentSettlements 最近链上结算（上链未实现，当前由 trade-svr 生成 mock）
+  rpc GetRecentSettlements(RecentSettlementsReq) returns(RecentSettlementsResp);
 }

@@ -1,7 +1,9 @@
 package consts
 
 const (
-	RedisKeyOrderBookSnapshot = "order_book_snapshot"
+	// RedisKeyOrderBookSnapshot 撮合引擎订单簿快照 key：fmt.Sprintf(..., market)
+	// list 结构：LPUSH 最新在前，LTRIM 只保留最近 snapshotKeepCount 条，恢复取 LINDEX 0
+	RedisKeyOrderBookSnapshot = "ex:match:snapshot:%[1]s"
 
 	// RedisKeyOrder 订单记录 key：fmt.Sprintf(RedisKeyOrder, user, orderId)
 	// hash tag 只包 user，与该用户余额 key 同 slot，Cluster 下可进同一个多 key 脚本

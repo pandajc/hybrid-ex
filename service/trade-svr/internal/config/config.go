@@ -67,6 +67,10 @@ type ClearConfig struct {
 	ScanInterval time.Duration `json:",default=30s"`
 	// StaleThreshold 扫描只捞 updated_at 早于此阈值的行（避开消费者正在处理的行）
 	StaleThreshold time.Duration `json:",default=1m"`
+	// OrderNotFoundTimeout 订单回写遇 order not found 的最长重试时长：
+	// 窗口内按瞬时错误重试（relay 落库与成交消费的竞态），超时说明订单数据缺失
+	// （下游丢失/误删），升级为确定性失败：置「清算失败待人工」并 commit，告警人工修复
+	OrderNotFoundTimeout time.Duration `json:",default=2m"`
 	// ScanBatch 补偿扫描单轮批量
 	ScanBatch int `json:",default=100"`
 }

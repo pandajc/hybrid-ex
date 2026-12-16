@@ -27,3 +27,15 @@ func (s *MatchSvrServer) Ping(ctx context.Context, in *match_svr.Request) (*matc
 	l := logic.NewPingLogic(ctx, s.svcCtx)
 	return l.Ping(in)
 }
+
+// GetDepth 展示用深度快照（内存 DepthHub 最新一份）
+func (s *MatchSvrServer) GetDepth(ctx context.Context, in *match_svr.DepthReq) (*match_svr.DepthResp, error) {
+	l := logic.NewGetDepthLogic(ctx, s.svcCtx)
+	return l.GetDepth(in)
+}
+
+// GetMarkets 引擎承载的市场列表
+func (s *MatchSvrServer) GetMarkets(ctx context.Context, in *match_svr.Request) (*match_svr.MarketsResp, error) {
+	l := logic.NewGetMarketsLogic(ctx, s.svcCtx)
+	return l.GetMarkets(in)
+}

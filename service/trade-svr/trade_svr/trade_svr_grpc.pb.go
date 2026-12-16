@@ -19,8 +19,10 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	TradeSvr_Ping_FullMethodName        = "/trade_svr.Trade_svr/Ping"
-	TradeSvr_CreateOrder_FullMethodName = "/trade_svr.Trade_svr/CreateOrder"
+	TradeSvr_Ping_FullMethodName                 = "/trade_svr.Trade_svr/Ping"
+	TradeSvr_CreateOrder_FullMethodName          = "/trade_svr.Trade_svr/CreateOrder"
+	TradeSvr_GetRecentTrades_FullMethodName      = "/trade_svr.Trade_svr/GetRecentTrades"
+	TradeSvr_GetRecentSettlements_FullMethodName = "/trade_svr.Trade_svr/GetRecentSettlements"
 )
 
 // TradeSvrClient is the client API for TradeSvr service.
@@ -29,6 +31,10 @@ const (
 type TradeSvrClient interface {
 	Ping(ctx context.Context, in *Request, opts ...grpc.CallOption) (*Response, error)
 	CreateOrder(ctx context.Context, in *CreateOrderRequest, opts ...grpc.CallOption) (*CreateOrderResponse, error)
+	// GetRecentTrades 最近成交流水（trade_tab 按 trade_time 降序）
+	GetRecentTrades(ctx context.Context, in *RecentTradesReq, opts ...grpc.CallOption) (*RecentTradesResp, error)
+	// GetRecentSettlements 最近链上结算（上链未实现，当前由 trade-svr 生成 mock）
+	GetRecentSettlements(ctx context.Context, in *RecentSettlementsReq, opts ...grpc.CallOption) (*RecentSettlementsResp, error)
 }
 
 type tradeSvrClient struct {
@@ -59,12 +65,36 @@ func (c *tradeSvrClient) CreateOrder(ctx context.Context, in *CreateOrderRequest
 	return out, nil
 }
 
+func (c *tradeSvrClient) GetRecentTrades(ctx context.Context, in *RecentTradesReq, opts ...grpc.CallOption) (*RecentTradesResp, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RecentTradesResp)
+	err := c.cc.Invoke(ctx, TradeSvr_GetRecentTrades_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tradeSvrClient) GetRecentSettlements(ctx context.Context, in *RecentSettlementsReq, opts ...grpc.CallOption) (*RecentSettlementsResp, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RecentSettlementsResp)
+	err := c.cc.Invoke(ctx, TradeSvr_GetRecentSettlements_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // TradeSvrServer is the server API for TradeSvr service.
 // All implementations must embed UnimplementedTradeSvrServer
 // for forward compatibility.
 type TradeSvrServer interface {
 	Ping(context.Context, *Request) (*Response, error)
 	CreateOrder(context.Context, *CreateOrderRequest) (*CreateOrderResponse, error)
+	// GetRecentTrades 最近成交流水（trade_tab 按 trade_time 降序）
+	GetRecentTrades(context.Context, *RecentTradesReq) (*RecentTradesResp, error)
+	// GetRecentSettlements 最近链上结算（上链未实现，当前由 trade-svr 生成 mock）
+	GetRecentSettlements(context.Context, *RecentSettlementsReq) (*RecentSettlementsResp, error)
 	mustEmbedUnimplementedTradeSvrServer()
 }
 
@@ -80,6 +110,12 @@ func (UnimplementedTradeSvrServer) Ping(context.Context, *Request) (*Response, e
 }
 func (UnimplementedTradeSvrServer) CreateOrder(context.Context, *CreateOrderRequest) (*CreateOrderResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateOrder not implemented")
+}
+func (UnimplementedTradeSvrServer) GetRecentTrades(context.Context, *RecentTradesReq) (*RecentTradesResp, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetRecentTrades not implemented")
+}
+func (UnimplementedTradeSvrServer) GetRecentSettlements(context.Context, *RecentSettlementsReq) (*RecentSettlementsResp, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetRecentSettlements not implemented")
 }
 func (UnimplementedTradeSvrServer) mustEmbedUnimplementedTradeSvrServer() {}
 func (UnimplementedTradeSvrServer) testEmbeddedByValue()                  {}
@@ -138,6 +174,42 @@ func _TradeSvr_CreateOrder_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _TradeSvr_GetRecentTrades_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RecentTradesReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeSvrServer).GetRecentTrades(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TradeSvr_GetRecentTrades_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeSvrServer).GetRecentTrades(ctx, req.(*RecentTradesReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TradeSvr_GetRecentSettlements_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RecentSettlementsReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeSvrServer).GetRecentSettlements(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TradeSvr_GetRecentSettlements_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeSvrServer).GetRecentSettlements(ctx, req.(*RecentSettlementsReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // TradeSvr_ServiceDesc is the grpc.ServiceDesc for TradeSvr service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -152,6 +224,14 @@ var TradeSvr_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CreateOrder",
 			Handler:    _TradeSvr_CreateOrder_Handler,
+		},
+		{
+			MethodName: "GetRecentTrades",
+			Handler:    _TradeSvr_GetRecentTrades_Handler,
+		},
+		{
+			MethodName: "GetRecentSettlements",
+			Handler:    _TradeSvr_GetRecentSettlements_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

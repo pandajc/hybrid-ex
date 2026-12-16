@@ -7,19 +7,23 @@ package server
 import (
 	"context"
 
+	"hybrid-ex/common/dao"
+
 	"hybrid-ex/service/trade-svr/internal/logic"
 	"hybrid-ex/service/trade-svr/internal/svc"
 	"hybrid-ex/service/trade-svr/trade_svr"
 )
 
 type TradeSvrServer struct {
-	svcCtx *svc.ServiceContext
+	svcCtx   *svc.ServiceContext
+	tradeDAO dao.TradeDAO
 	trade_svr.UnimplementedTradeSvrServer
 }
 
-func NewTradeSvrServer(svcCtx *svc.ServiceContext) *TradeSvrServer {
+func NewTradeSvrServer(svcCtx *svc.ServiceContext, tradeDAO dao.TradeDAO) *TradeSvrServer {
 	return &TradeSvrServer{
-		svcCtx: svcCtx,
+		svcCtx:   svcCtx,
+		tradeDAO: tradeDAO,
 	}
 }
 
@@ -31,4 +35,16 @@ func (s *TradeSvrServer) Ping(ctx context.Context, in *trade_svr.Request) (*trad
 func (s *TradeSvrServer) CreateOrder(ctx context.Context, in *trade_svr.CreateOrderRequest) (*trade_svr.CreateOrderResponse, error) {
 	l := logic.NewCreateOrderLogic(ctx, s.svcCtx)
 	return l.CreateOrder(in)
+}
+
+// GetRecentTrades 最近成交流水（trade_tab 按 trade_time 降序）
+func (s *TradeSvrServer) GetRecentTrades(ctx context.Context, in *trade_svr.RecentTradesReq) (*trade_svr.RecentTradesResp, error) {
+	l := logic.NewGetRecentTradesLogic(ctx, s.svcCtx, s.tradeDAO)
+	return l.GetRecentTrades(in)
+}
+
+// GetRecentSettlements 最近链上结算（上链未实现，当前由 trade-svr 生成 mock）
+func (s *TradeSvrServer) GetRecentSettlements(ctx context.Context, in *trade_svr.RecentSettlementsReq) (*trade_svr.RecentSettlementsResp, error) {
+	l := logic.NewGetRecentSettlementsLogic(ctx, s.svcCtx, s.tradeDAO)
+	return l.GetRecentSettlements(in)
 }
