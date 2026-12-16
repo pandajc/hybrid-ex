@@ -1,9 +1,133 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.13;
 
-contract Vault{
-    mapping(address => mapping(address => uint256)) public balances;
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {EnumerableSet} from "@openzeppelin/contracts/utils/structs/EnumerableSet.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
 
+contract Vault is Ownable, ReentrancyGuard {
+    using EnumerableSet for EnumerableSet.AddressSet;
+    using SafeERC20 for IERC20;
+
+    uint256 constant FORCE_WITHDRAW_DELAY_TIME = 3*24*3600;
+    address constant ETH_TOKEN_ADDR = address(0);
+
+    mapping(address => mapping(address => uint256))  balances;
+    mapping(address => uint256) lastApplyForceWithdrawTime;
+    mapping(address => bool) applyForceWithdrawUser;
+    
+    EnumerableSet.AddressSet supportTokens;
+
+    error TransferETHError();
+    error NotAppliedForceWithdraw();
+    error NotReachAllowForceWithdrawTime();
+    error DuplicatedForceWithdrawApply();
+    error NotSupportedToken();
+    error InsufficientBalance();
+
+    event ApplyForceWithdrawEvent(address indexed user);
+    event ForceWithdrawEvent(address indexed user);
+    event DepositEvent(address indexed user, address indexed token, uint256 amount);
+    event WithdrawByAdminEvent(address indexed user, address indexed token, uint256 amount);
+
+    modifier validToken(address token) {
+        if (!EnumerableSet.contains(supportTokens, token)) {
+            revert NotSupportedToken();
+        }
+        _;
+    }
+    modifier validAmount(uint256 amount)  {
+        require(amount > 0, "invalid amount");
+        _;
+    }
+
+    constructor() Ownable(msg.sender) {
+
+    }
+
+    receive() external payable {}
+    fallback() external payable {} 
+
+    function deposit(address token, uint256 amount ) 
+    nonReentrant validToken(token) validAmount(amount) external payable {
+        if (_isETHToken(token)) {
+            require(msg.value == amount, "invalid value");
+        } else {
+            require(msg.value == 0, "value must be zero");
+            IERC20(token).safeTransferFrom(msg.sender, address(this), amount);
+        }
+        balances[msg.sender][token] += amount;
+        emit DepositEvent(msg.sender, token, amount);
+    }
+
+    function applyForceWithdraw() external {
+        if (applyForceWithdrawUser[msg.sender]) {
+            revert DuplicatedForceWithdrawApply();
+        }
+        lastApplyForceWithdrawTime[msg.sender] = block.timestamp;
+        applyForceWithdrawUser[msg.sender]= true;
+        emit ApplyForceWithdrawEvent(msg.sender);
+    }
+
+    function forceWithdraw() external nonReentrant {
+        uint256 lastApplyTime = lastApplyForceWithdrawTime[msg.sender];
+        if (!applyForceWithdrawUser[msg.sender]) {
+            revert NotAppliedForceWithdraw();
+        }
+        if (block.timestamp < lastApplyTime + FORCE_WITHDRAW_DELAY_TIME) {
+            revert NotReachAllowForceWithdrawTime();
+        }
+        applyForceWithdrawUser[msg.sender] = false;
+        address[] memory tokens = EnumerableSet.values(supportTokens);
+        for (uint256 i = 0; i < tokens.length; i++) {
+            address token = tokens[i];
+            uint256 amount = balances[msg.sender][token];
+            if (amount > 0) {
+                balances[msg.sender][token] -= amount;
+                _transferToken(msg.sender, token, amount);
+            }
+        }
+        emit ForceWithdrawEvent(msg.sender);
+    }
+
+    function _isETHToken(address token) internal pure returns (bool)  {
+        return token == ETH_TOKEN_ADDR;
+    }
+
+    function _transferToken(address to, address token, uint256 amount) internal {
+        if (_isETHToken(token)) {
+            (bool ok, ) = payable(to).call{value: amount}("");
+            if(!ok) {
+                revert TransferETHError();
+            }
+        } else {
+            IERC20(token).safeTransfer(to, amount);
+        }
+    }
+    function getAllTokens() external view returns (address[] memory) {
+        return supportTokens.values();
+    }
+
+    function tokenCount() external view returns (uint256) {
+        return supportTokens.length();
+    }
+    
+    // ====== only admin ========
+    function addToken(address token) onlyOwner validToken(token) external  {
+        supportTokens.add(token);
+    }
+
+    function withdrawByAdmin(address user, address token, uint256 amount) external  
+    nonReentrant onlyOwner validToken(token) validAmount(amount) {
+        if(balances[user][token] < amount) {
+            revert InsufficientBalance();
+        }
+        balances[user][token] -= amount;
+        _transferToken(user, token, amount);
+        emit WithdrawByAdminEvent(user, token, amount);
+    }
 
 }
