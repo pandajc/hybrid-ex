@@ -8,6 +8,7 @@ import (
 
 	"github.com/zeromicro/go-zero/core/logc"
 	"go.opentelemetry.io/otel"
+	"time"
 )
 
 // CommitGroupOffsets 重写消费组在指定 topic 各分区的位移，供快照恢复重放：
@@ -86,8 +87,9 @@ func NewKafkaGroupConsumer(ctx context.Context, brokers []string, topic, group s
 		Brokers:     brokers,
 		Topic:       topic,
 		GroupID:     group,
-		MinBytes:    10e3, // 10KB
-		MaxBytes:    10e6, // 10MB
+		MinBytes:    1,                      // 有消息立即返回（默认 10KB 会让低流量场景等满 MaxWait）
+		MaxBytes:    10e6,                   // 10MB
+		MaxWait:     500 * time.Millisecond, // 低流量下最长等 500ms（默认 10s，撮合/取消延迟的元凶）
 		StartOffset: kafka.FirstOffset,
 	})
 	logc.Infof(ctx, "kafka group consumer created, topic: %v, group: %v", topic, group)

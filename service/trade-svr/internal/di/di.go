@@ -40,9 +40,13 @@ var _ = kessoku.Inject[*app.App](
 	kessoku.Bind[dao.OrderDAO](kessoku.Provide(dao.NewOrderDAO)),
 	kessoku.Bind[dao.TradeDAO](kessoku.Provide(dao.NewTradeDAO)),
 	kessoku.Bind[dao.ClearOpDAO](kessoku.Provide(dao.NewClearOpDAO)),
+	kessoku.Bind[dao.BalanceFlowDAO](kessoku.Provide(dao.NewBalanceFlowDAO)),
 	kessoku.Provide(logic.NewOutboxRelay),
 	kessoku.Provide(logic.NewTradeConsumer),
 	kessoku.Provide(logic.NewClearCompensator),
+	kessoku.Provide(logic.NewBalanceFlowConsumer),
+	kessoku.Provide(logic.NewForceWithdrawConsumer),
+	kessoku.Provide(logic.NewOrderCancelResultConsumer),
 	kessoku.Provide(server.NewTradeSvrServer),
 	kessoku.Provide(app.NewApp),
 )

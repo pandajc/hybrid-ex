@@ -14,6 +14,8 @@ import (
 )
 
 type (
+	CancelOrderRequest    = trade_svr.CancelOrderRequest
+	CancelOrderResponse   = trade_svr.CancelOrderResponse
 	CreateOrderRequest    = trade_svr.CreateOrderRequest
 	CreateOrderResponse   = trade_svr.CreateOrderResponse
 	RecentSettlement      = trade_svr.RecentSettlement
@@ -27,8 +29,8 @@ type (
 
 	TradeSvr interface {
 		Ping(ctx context.Context, in *Request, opts ...grpc.CallOption) (*Response, error)
+		CancelOrder(ctx context.Context, in *CancelOrderRequest, opts ...grpc.CallOption) (*CancelOrderResponse, error)
 		CreateOrder(ctx context.Context, in *CreateOrderRequest, opts ...grpc.CallOption) (*CreateOrderResponse, error)
-		// GetRecentTrades 最近成交流水（trade_tab 按 trade_time 降序）
 		GetRecentTrades(ctx context.Context, in *RecentTradesReq, opts ...grpc.CallOption) (*RecentTradesResp, error)
 		// GetRecentSettlements 最近链上结算（上链未实现，当前由 trade-svr 生成 mock）
 		GetRecentSettlements(ctx context.Context, in *RecentSettlementsReq, opts ...grpc.CallOption) (*RecentSettlementsResp, error)
@@ -53,6 +55,12 @@ func (m *defaultTradeSvr) Ping(ctx context.Context, in *Request, opts ...grpc.Ca
 func (m *defaultTradeSvr) CreateOrder(ctx context.Context, in *CreateOrderRequest, opts ...grpc.CallOption) (*CreateOrderResponse, error) {
 	client := trade_svr.NewTradeSvrClient(m.cli.Conn())
 	return client.CreateOrder(ctx, in, opts...)
+}
+
+// CancelOrder 取消订单（PENDING 直接解冻取消 / RELAYING|SENT 异步经撮合确认）
+func (m *defaultTradeSvr) CancelOrder(ctx context.Context, in *CancelOrderRequest, opts ...grpc.CallOption) (*CancelOrderResponse, error) {
+	client := trade_svr.NewTradeSvrClient(m.cli.Conn())
+	return client.CancelOrder(ctx, in, opts...)
 }
 
 // GetRecentTrades 最近成交流水（trade_tab 按 trade_time 降序）

@@ -10,6 +10,7 @@ import (
 	"github.com/zeromicro/go-zero/core/logc"
 	"hybrid-ex/common/consts"
 	"hybrid-ex/common/dao"
+	"hybrid-ex/common/lua"
 	"hybrid-ex/common/mq"
 	"hybrid-ex/service/trade-svr/internal/svc"
 )
@@ -23,6 +24,7 @@ const (
 	orderFieldRetryCount = "retry_count"
 	orderFieldCreatedAt  = "created_at"
 	orderFieldUpdatedAt  = "updated_at"
+	orderFieldCancelSent = "cancel_sent"
 
 	// OrderStatusSent 订单记录已投递撮合的标记
 	OrderStatusSent = "SENT"
@@ -34,9 +36,11 @@ type outboxMessage struct {
 	Wallet string `json:"wallet"`
 }
 
-// OutboxRelay 订单 outbox pending list 队列消费者（outbox relay）：
-// LRANGE 窥探队首一批 → 逐条：读订单记录 → 分配 sequence → 落库 →
-// 发撮合 MQ（limit/market topic，按 market 分区）→ 订单记录置 SENT → LPOP 出队。
+// OutboxRelay 订单/取消订单 outbox pending list 队列消费者（outbox relay）：
+// 订单队列：LRANGE 窥探队首一批 → 逐条：claim（Lua 原子领取，CANCELED 短路）→
+// 分配 sequence → 落库 → markSentOrCancel（Lua 原子检查，CANCEL_REQUESTED 时
+// 跳过投递并解冻）→ 发撮合 MQ → LPOP 出队。
+// 取消队列：读订单记录 → 发 cancel_order 消息（撮合引擎取消）→ 标记 cancel_sent → LPOP。
 //
 // at-least-once：处理成功才 LPOP，处理失败或宕机时消息留在队首，下轮从头重投，
 // 重试期间保持投递顺序（sequence 分配顺序与下单顺序一致）。重试安全性：sequence
@@ -55,9 +59,13 @@ type OutboxRelay struct {
 	queueKey     string
 	batchSize    int
 	pollInterval time.Duration
+	// cancelQueueKey 取消订单 outbox pending list（RELAYING/SENT 下发起的取消）
+	cancelQueueKey string
 
 	// 订单类型 → 撮合 topic 生产者
 	producers map[consts.OrderType]mq.IProducer
+	// cancelProducer 取消订单 → cancel_order 主题
+	cancelProducer mq.IProducer
 }
 
 func NewOutboxRelay(svcCtx *svc.ServiceContext, orderDAO dao.OrderDAO) (*OutboxRelay, error) {
@@ -67,12 +75,14 @@ func NewOutboxRelay(svcCtx *svc.ServiceContext, orderDAO dao.OrderDAO) (*OutboxR
 		consts.OrderTypeMarket: mq.NewKafkaProducer(svcCtx.Config.Kafka.Brokers, consts.TopicOrderMarket, &mq.MarketKeyBalancer{}),
 	}
 	r := &OutboxRelay{
-		svcCtx:       svcCtx,
-		orderDAO:     orderDAO,
-		queueKey:     consts.RedisKeyOutboxPending,
-		batchSize:    svcCtx.Config.Relay.BatchSize,
-		pollInterval: svcCtx.Config.Relay.PollInterval,
-		producers:    producers,
+		svcCtx:         svcCtx,
+		orderDAO:       orderDAO,
+		queueKey:       consts.RedisKeyOutboxPending,
+		cancelQueueKey: consts.RedisKeyOutboxCancelPending,
+		batchSize:      svcCtx.Config.Relay.BatchSize,
+		pollInterval:   svcCtx.Config.Relay.PollInterval,
+		producers:      producers,
+		cancelProducer: mq.NewKafkaProducer(svcCtx.Config.Kafka.Brokers, consts.TopicOrderCancel, &mq.MarketKeyBalancer{}),
 	}
 	if r.batchSize <= 0 {
 		r.batchSize = 16
@@ -98,7 +108,9 @@ func (r *OutboxRelay) loop() {
 			return
 		default:
 		}
-		if !r.consumeBatch() {
+		orderOK := r.consumeBatch()
+		cancelOK := r.consumeCancelBatch()
+		if !orderOK && !cancelOK {
 			sleepCtx(r.ctx, r.pollInterval)
 		}
 	}
@@ -191,8 +203,18 @@ func (r *OutboxRelay) handle(msg outboxMessage) error {
 		logc.Errorf(r.ctx, "outbox order record missing, skip, key: %s", recordKey)
 		return nil
 	}
-	// 已投递过（发送后、置 SENT 前宕机会重投），直接跳过保证幂等
-	if record[orderFieldStatus] == OrderStatusSent {
+	// Lua 原子领取：PENDING/RELAYING → RELAYING 继续投递；CANCELED → 跳过
+	//（不落库不投递，解冻已由 cancel_order 直接完成）
+	claimResult, err := lua.ClaimRelayOrder(r.ctx, r.svcCtx.Rdb, recordKey)
+	if err != nil {
+		return fmt.Errorf("claim relay order, key: %s: %w", recordKey, err)
+	}
+	if claimResult == "canceled" {
+		logc.Infof(r.ctx, "outbox order canceled before relay, skip, key: %s", recordKey)
+		return nil
+	}
+	if claimResult == "sent" {
+		// 置 SENT 后未出队的重投：已投递过，跳过（幂等）
 		return nil
 	}
 	return r.relay(&outboxTask{
@@ -237,10 +259,24 @@ func (r *OutboxRelay) relay(t *outboxTask) error {
 	if err := r.insertOrder(&order, t.record); err != nil {
 		return err
 	}
-	if err := r.sendToMatch(&order); err != nil {
+	// 投递前原子检查（防「取消插入 relay 处理中窗口」）：
+	//   canceled → 订单未进撮合，冻结已原地解冻，跳过发送；DB 状态回写 CANCELED
+	//   sent → 置 SENT 成功，投递撮合
+	freezeToken, err := freezeTokenOf(&order)
+	if err != nil {
 		return err
 	}
-	if err := r.markSent(t.recordKey); err != nil {
+	markResult, err := lua.MarkSentOrCancel(r.ctx, r.svcCtx.Rdb, t.recordKey,
+		fmt.Sprintf(consts.RedisKeyOrderFreeze, t.wallet, order.OrderID),
+		fmt.Sprintf(consts.RedisKeyBalance, t.wallet, freezeToken))
+	if err != nil {
+		return fmt.Errorf("mark sent or cancel, key: %s: %w", t.recordKey, err)
+	}
+	if markResult == "canceled" {
+		logc.Infof(r.ctx, "order canceled before send, skip relay, id: %v", order.OrderID)
+		return r.orderDAO.UpdateStatus(r.ctx, order.OrderID, consts.OrderStatusCanceled)
+	}
+	if err := r.sendToMatch(&order); err != nil {
 		return err
 	}
 	logc.Infof(r.ctx, "order relayed, id: %v, seq: %v", order.OrderID, order.Sequence)
@@ -290,19 +326,6 @@ func (r *OutboxRelay) sendToMatch(order *Order) error {
 	return nil
 }
 
-// markSent 订单记录置 SENT。置状态失败会导致消息不弹队、下轮重投：
-// 已插入订单主键冲突忽略，重发 MQ 的 sequence 一致，撮合侧幂等去重（todo）
-func (r *OutboxRelay) markSent(recordKey string) error {
-	err := r.svcCtx.Rdb.HmsetCtx(r.ctx, recordKey, map[string]string{
-		orderFieldStatus:    OrderStatusSent,
-		orderFieldUpdatedAt: strconv.FormatInt(time.Now().UnixMilli(), 10),
-	})
-	if err != nil {
-		return fmt.Errorf("mark sent, key: %s: %w", recordKey, err)
-	}
-	return nil
-}
-
 // parseRecordMs 订单记录的毫秒时间戳转 time.Time，非法时回退 now
 func parseRecordMs(s string, fallback time.Time) time.Time {
 	ms, err := strconv.ParseInt(s, 10, 64)
@@ -310,4 +333,91 @@ func parseRecordMs(s string, fallback time.Time) time.Time {
 		return fallback
 	}
 	return time.UnixMilli(ms)
+}
+
+// cancelOutboxMessage cancel outbox 队列元素，cancel_order Lua RPUSH 写入（cjson encode）
+type cancelOutboxMessage struct {
+	ID     string `json:"id"`
+	Wallet string `json:"wallet"`
+}
+
+// consumeCancelBatch 取消订单队列消费：读订单记录 → 发 cancel_order 消息（撮合引擎
+// 取消）→ 订单记录标记 cancel_sent → LPOP 出队。at-least-once：取消消息重复发送
+// 幂等（撮合 RemoveOrder 无害），取消结果由撮合侧发 order_cancel_result 回传解冻
+func (r *OutboxRelay) consumeCancelBatch() bool {
+	raws, err := r.svcCtx.Rdb.LrangeCtx(r.ctx, r.cancelQueueKey, 0, r.batchSize-1)
+	if err != nil {
+		if r.ctx.Err() == nil {
+			logc.Errorf(r.ctx, "outbox relay cancel lrange err: %v", err)
+		}
+		return false
+	}
+	if len(raws) == 0 {
+		return false
+	}
+	for _, raw := range raws {
+		var msg cancelOutboxMessage
+		if err := json.Unmarshal([]byte(raw), &msg); err != nil {
+			logc.Errorf(r.ctx, "outbox relay cancel bad msg, drop, err: %v", err)
+			if !r.popCancelOne() {
+				return false
+			}
+			continue
+		}
+		if err := r.handleCancel(msg); err != nil {
+			return false
+		}
+		if !r.popCancelOne() {
+			return false
+		}
+	}
+	return true
+}
+
+func (r *OutboxRelay) popCancelOne() bool {
+	if _, err := r.svcCtx.Rdb.LpopCtx(r.ctx, r.cancelQueueKey); err != nil {
+		if r.ctx.Err() == nil {
+			logc.Errorf(r.ctx, "outbox relay cancel lpop err: %v", err)
+		}
+		return false
+	}
+	return true
+}
+
+// handleCancel 构造并发送 cancel_order 消息：订单记录解析出 market（撮合引擎路由），
+// 消息结构与其余订单消息一致（match-svr 按 Order 反序列化）
+func (r *OutboxRelay) handleCancel(msg cancelOutboxMessage) error {
+	orderId, wallet := msg.ID, msg.Wallet
+	if orderId == "" || wallet == "" {
+		return fmt.Errorf("cancel outbox message missing id/wallet")
+	}
+	recordKey := fmt.Sprintf(consts.RedisKeyOrder, wallet, orderId)
+	record, err := r.svcCtx.Rdb.HgetallCtx(r.ctx, recordKey)
+	if err != nil {
+		return fmt.Errorf("hgetall %s: %w", recordKey, err)
+	}
+	// 订单记录缺失（已被直接取消路径删除？不会——CANCELED 订单记录保留）或已发过：跳过
+	if len(record) == 0 {
+		logc.Errorf(r.ctx, "cancel outbox order record missing, skip, key: %s", recordKey)
+		return nil
+	}
+	if record[orderFieldCancelSent] == "1" {
+		return nil
+	}
+	var order Order
+	if err := json.Unmarshal([]byte(record[orderFieldOrderJSON]), &order); err != nil {
+		return fmt.Errorf("unmarshal order_json, orderId: %s: %w", orderId, err)
+	}
+	value, err := json.Marshal(order)
+	if err != nil {
+		return fmt.Errorf("marshal cancel order, orderId: %s: %w", orderId, err)
+	}
+	if err := r.cancelProducer.SendMessage(r.ctx, order.Market, value); err != nil {
+		return fmt.Errorf("send cancel mq, orderId: %s: %w", orderId, err)
+	}
+	if _, err := r.svcCtx.Rdb.DoCtx(r.ctx, "hset", recordKey, orderFieldCancelSent, "1"); err != nil {
+		return fmt.Errorf("hset cancel sent, key: %s: %w", recordKey, err)
+	}
+	logc.Infof(r.ctx, "cancel order dispatched, id: %v, market: %v", orderId, order.Market)
+	return nil
 }

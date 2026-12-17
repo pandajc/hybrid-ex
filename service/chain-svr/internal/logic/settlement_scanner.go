@@ -21,9 +21,9 @@ const tradeScanBatchSize = 100
 type TradeSettlement struct {
 	// TradeID 成交 ID（链上结算的幂等键）
 	TradeID int64
-	// Market 交易对，如 BTC-USDC
+	// Market 交易对，如 TOKENA-TOKENB
 	Market string
-	// Base/Quote 拆分后的基础币与计价币
+	// Base/Quote 拆分后的base token与quote token
 	Base  string
 	Quote string
 	// Taker/Maker 订单号与钱包
@@ -118,7 +118,7 @@ func (s *SettlementScanner) scanOnce() {
 	// todo: 调用智能合约上链，消费 list（按 TradeID 幂等）
 }
 
-// splitMarket 拆分交易对为 base/quote，格式 BASE-QUOTE（如 BTC-USDC）
+// splitMarket 拆分交易对为 base/quote，格式 BASE-QUOTE（如 TOKENA-TOKENB）
 func splitMarket(market string) (string, string, error) {
 	parts := strings.Split(market, "-")
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {

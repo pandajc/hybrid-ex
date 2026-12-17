@@ -13,7 +13,7 @@ Kafka:
     - 127.0.0.1:9092
   TradeTopic: match_trade
 Markets:
-  - Market: BTC-USDC
+  - Market: TOKENA-TOKENB
 
 # 定时快照间隔（秒），深度可视化按此频率刷新
 SnapshotIntervalSecs: 2

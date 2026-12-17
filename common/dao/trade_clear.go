@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ClearOp 清算操作记录（trade_clear_tab），字段说明见 service/trade-svr/sql/trade_clear.sql。
@@ -53,15 +54,13 @@ func (d *clearOpDAO) InsertClaim(ctx context.Context, tradeId int64, op TradeOp)
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
-	if err := d.db.WithContext(ctx).Create(rec).Error; err != nil {
-		// 唯一键冲突：操作行已存在（已成功/他人执行中），不算错误，
-		// 返回 inserted=false 让调用方结束（不执行 lua）
-		if isDuplicateKeyError(err) {
-			return false, nil
-		}
-		return false, err
+	// ON CONFLICT DO NOTHING：PG 下唯一键冲突不报错、不中止事务（吞 23505 继续执行
+	// 会置事务 aborted，后续语句全部 25P02），RowsAffected=0 即占位行已存在
+	res := d.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(rec)
+	if res.Error != nil {
+		return false, res.Error
 	}
-	return true, nil
+	return res.RowsAffected > 0, nil
 }
 
 func (d *clearOpDAO) DeleteClaim(ctx context.Context, tradeId int64, op TradeOp) error {

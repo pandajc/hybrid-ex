@@ -40,7 +40,7 @@ func TestOrderDAOInsertAndFind(t *testing.T) {
 	order := &dao.Order{
 		OrderID:      "dao-test-1",
 		Wallet:       "0xdao-test-wallet",
-		Market:       "BTC-USDC",
+		Market:       "TOKENA-TOKENB",
 		Side:         1, // 买
 		Type:         1, // 限价
 		Price:        decimal.RequireFromString("100.5"),

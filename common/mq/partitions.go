@@ -14,10 +14,10 @@ var (
 		"":                     0,
 
 		// 集成测试市场（match-svr 启动时 Markets 里的市场必须在此注册分区）
-		"BTC-USDC": 0,
+		"TOKENA-TOKENB": 0,
 
 		// 热门market可以分区
-		// "USDC-ETH": 1,
+		// "TOKENB-NATIVE": 1,
 
 		// 长尾的market，可以共享分区
 		// "AAA-BBB": 2,

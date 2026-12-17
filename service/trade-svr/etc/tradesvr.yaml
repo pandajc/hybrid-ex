@@ -19,6 +19,12 @@ Kafka:
     - 127.0.0.1:9092
   TradeTopic: match_trade
   TradeGroup: trade_consumer
+  FlowTopic: balance_flow
+  FlowGroup: balance_flow_consumer
+  ForceWithdrawTopic: force_withdraw
+  ForceWithdrawGroup: force_withdraw_consumer
+  CancelResultTopic: order_cancel_result
+  CancelResultGroup: cancel_result_consumer
 Clear:
   MakerFeeRate: "0.001"
   TakerFeeRate: "0.002"
@@ -26,6 +32,8 @@ Clear:
   ScanInterval: 30s
   StaleThreshold: 1m
   ScanBatch: 100
+  # 测试环境临时值：老成交毒消息快速标记 FAILED 排空，生产应恢复 2m
+  OrderNotFoundTimeout: 5s
 Trade:
   NonceTTL: 1h
   ShardID: "0"

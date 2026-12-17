@@ -36,6 +36,9 @@ var _ = kessoku.Inject[*app.App](
 	// 展开 ServiceContext 字段（Config/Db）作为独立依赖，供 dao.NewTradeDAO 取 *gorm.DB
 	kessoku.Struct[*svc.ServiceContext](),
 	kessoku.Bind[dao.TradeDAO](kessoku.Provide(dao.NewTradeDAO)),
+	kessoku.Bind[dao.BlockScanDAO](kessoku.Provide(dao.NewBlockScanDAO)),
+	kessoku.Bind[dao.TokenDAO](kessoku.Provide(dao.NewTokenDAO)),
 	kessoku.Provide(logic.NewSettlementScanner),
+	kessoku.Provide(logic.NewBlockScanner),
 	kessoku.Provide(app.NewApp),
 )

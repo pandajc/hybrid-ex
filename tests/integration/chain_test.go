@@ -5,7 +5,7 @@
 //
 // 前置条件：
 //  1. redis(6379)、PostgreSQL(5432)、kafka(9092) 已启动，match_trade 主题已创建
-//  2. trade-svr(127.0.0.1:8082) 与 match-svr 已运行（Markets 含 BTC-USDC）
+//  2. trade-svr(127.0.0.1:8082) 与 match-svr 已运行（Markets 含 TOKENA-TOKENB）
 //
 // 运行：go test -tags integration ./tests/integration/ -v -run TestOrderToTradeChain -count=1
 package integration
@@ -34,7 +34,7 @@ const (
 	testOrderPrefix  = "TEST_ORDER_"
 	testDepositTTL   = 1 * time.Hour
 	testDSN          = "host=127.0.0.1 port=5432 user=postgres dbname=hybrid_ex sslmode=disable TimeZone=Asia/Shanghai"
-	testMarket       = "BTC-USDC"
+	testMarket       = "TOKENA-TOKENB"
 )
 
 func newRdb(t *testing.T) *redis.Redis {
@@ -143,18 +143,24 @@ func TestOrderToTradeChain(t *testing.T) {
 	sellOrderId := testOrderPrefix + "SELL_" + runID
 	buyOrderId := testOrderPrefix + "BUY_" + runID
 
+	// 动态唯一价格：高于所有现存挂单（seed 挂单只存在撮合内存簿、失败轮次残单），
+	// 本用例 maker/taker 互相同价成交，不与任何现存挂单交叉
+	price := uniquePrice(t, rdb)
+	boughtNet := mustDecimal(price).Sub(mustDecimal(price).Mul(mustDecimal("0.001"))) // maker 收到净额（0.1% 费）
+	paidQuote := mustDecimal(price)                                                   // bob 冻结 quote 总额
+
 	// 手续费账户跨轮累积，断言差值
-	feeUSDCBefore, _ := rdb.HgetCtx(ctx, fmt.Sprintf(consts.RedisKeyFee, "USDC"), "balance")
-	feeBTCBefore, _ := rdb.HgetCtx(ctx, fmt.Sprintf(consts.RedisKeyFee, "BTC"), "balance")
+	feeTOKENBBefore, _ := rdb.HgetCtx(ctx, fmt.Sprintf(consts.RedisKeyFee, "TOKENB"), "balance")
+	feeTOKENABefore, _ := rdb.HgetCtx(ctx, fmt.Sprintf(consts.RedisKeyFee, "TOKENA"), "balance")
 
 	// ===== 1. 充值测试资金 =====
-	deposit(t, ctx, rdb, alice, "BTC", mustDecimal("10"), runID)
-	deposit(t, ctx, rdb, bob, "USDC", mustDecimal("1000000"), runID)
+	deposit(t, ctx, rdb, alice, "TOKENA", mustDecimal("10"), runID)
+	deposit(t, ctx, rdb, bob, "TOKENB", mustDecimal("1000000"), runID)
 
-	// ===== 2. 下单：alice 限价卖 1 BTC @ 50000（maker），bob 限价买 1 BTC @ 50000（taker）=====
+	// ===== 2. 下单：alice 限价卖 1 TOKENA @ 50000（maker），bob 限价买 1 TOKENA @ 50000（taker）=====
 	// outbox 全局队列 FIFO + 撮合单分区顺序消费：maker 先入簿，taker 后到必成交
-	createOrder(t, ctx, cli, alice, sellOrderId, "sell", "50000", "1", uint64(time.Now().UnixNano()))
-	createOrder(t, ctx, cli, bob, buyOrderId, "buy", "50000", "1", uint64(time.Now().UnixNano()))
+	createOrder(t, ctx, cli, alice, sellOrderId, "sell", price, "1", uint64(time.Now().UnixNano()))
+	createOrder(t, ctx, cli, bob, buyOrderId, "buy", price, "1", uint64(time.Now().UnixNano()))
 
 	// ===== 3. 等 outbox relay 落库 order_tab（两行）=====
 	waitFor(t, 15*time.Second, "order_tab rows", func() (bool, error) {
@@ -173,7 +179,7 @@ func TestOrderToTradeChain(t *testing.T) {
 		trade = row
 		return true, nil
 	})
-	if trade.Price.String() != "50000" || trade.Amount.String() != "1" || trade.QuoteAmount.String() != "50000" {
+	if trade.Price.String() != price || trade.Amount.String() != "1" || trade.QuoteAmount.String() != price {
 		t.Fatalf("unexpected trade fields, price: %s, amount: %s, quote: %s",
 			trade.Price.String(), trade.Amount.String(), trade.QuoteAmount.String())
 	}
@@ -206,44 +212,51 @@ func TestOrderToTradeChain(t *testing.T) {
 	}
 
 	// ===== 7. 余额断言（新钱包，绝对值）=====
-	// alice(maker 卖方)：1 BTC 冻结被扣（settled_available 10→9），买入 USDC 净额 50000-50(maker费0.1%)=49950 入 pending
-	aliceBTC := balanceOf(ctx, rdb, alice, "BTC")
-	aliceUSDC := balanceOf(ctx, rdb, alice, "USDC")
-	if hgetDecimal(aliceBTC, "settled_available").String() != "9" {
-		t.Fatalf("alice BTC settled_available = %s, want 9", aliceBTC["settled_available"])
+	// alice(maker 卖方)：1 TOKENA 冻结被扣（10→9），买入 TOKENB 净额 = price - 0.1% 费 入 pending
+	aliceTOKENA := balanceOf(ctx, rdb, alice, "TOKENA")
+	aliceTOKENB := balanceOf(ctx, rdb, alice, "TOKENB")
+	if hgetDecimal(aliceTOKENA, "settled_available").String() != "9" {
+		t.Fatalf("alice TOKENA settled_available = %s, want 9", aliceTOKENA["settled_available"])
 	}
-	if hgetDecimal(aliceBTC, "settled_frozen").String() != "0" {
-		t.Fatalf("alice BTC settled_frozen = %s, want 0", aliceBTC["settled_frozen"])
+	if hgetDecimal(aliceTOKENA, "settled_frozen").String() != "0" {
+		t.Fatalf("alice TOKENA settled_frozen = %s, want 0", aliceTOKENA["settled_frozen"])
 	}
-	if hgetDecimal(aliceUSDC, "pending_available").String() != "49950" {
-		t.Fatalf("alice USDC pending_available = %s, want 49950", aliceUSDC["pending_available"])
+	if got := hgetDecimal(aliceTOKENB, "pending_available"); got.Sub(boughtNet).Abs().Cmp(mustDecimal("0.000000001")) > 0 {
+		t.Fatalf("alice TOKENB pending_available = %s, want %s", got.String(), boughtNet.String())
 	}
-	// bob(taker 买方)：50000 USDC 冻结被扣，买入 BTC 净额 1-0.002(taker费0.2%)=0.998 入 pending
-	bobBTC := balanceOf(ctx, rdb, bob, "BTC")
-	bobUSDC := balanceOf(ctx, rdb, bob, "USDC")
-	if hgetDecimal(bobUSDC, "settled_available").String() != "950000" {
-		t.Fatalf("bob USDC settled_available = %s, want 950000", bobUSDC["settled_available"])
+	// bob(taker 买方)：price TOKENB 冻结被扣，买入 TOKENA 净额 1-0.002(taker费0.2%)=0.998 入 pending
+	bobTOKENA := balanceOf(ctx, rdb, bob, "TOKENA")
+	bobTOKENB := balanceOf(ctx, rdb, bob, "TOKENB")
+	wantBobAvail := mustDecimal("1000000").Sub(paidQuote)
+	if hgetDecimal(bobTOKENB, "settled_available").String() != wantBobAvail.String() {
+		t.Fatalf("bob TOKENB settled_available = %s, want %s", bobTOKENB["settled_available"], wantBobAvail.String())
 	}
-	if hgetDecimal(bobUSDC, "settled_frozen").String() != "0" {
-		t.Fatalf("bob USDC settled_frozen = %s, want 0", bobUSDC["settled_frozen"])
+	if hgetDecimal(bobTOKENB, "settled_frozen").String() != "0" {
+		t.Fatalf("bob TOKENB settled_frozen = %s, want 0", bobTOKENB["settled_frozen"])
 	}
-	if hgetDecimal(bobBTC, "pending_available").String() != "0.998" {
-		t.Fatalf("bob BTC pending_available = %s, want 0.998", bobBTC["pending_available"])
+	wantBobTokenA := mustDecimal("1").Sub(mustDecimal("1").Mul(mustDecimal("0.002")))
+	if got := hgetDecimal(bobTOKENA, "pending_available"); got.Sub(wantBobTokenA).Abs().Cmp(mustDecimal("0.000000001")) > 0 {
+		t.Fatalf("bob TOKENA pending_available = %s, want %s", got.String(), wantBobTokenA.String())
 	}
 
 	// ===== 8. 手续费入账断言（全局账户，差值下限）=====
 	// 手续费账户为全局累积账户：此前中断轮次残留的清算中成交（由补偿扫描续作）
 	// 也会在本轮窗口内入账，因此断言差值 >= 本笔期望值；单笔不重复入账由
 	// trade_clear_tab 操作行 + Redis 幂等键保证
-	feeUSDCAfter, _ := rdb.HgetCtx(ctx, fmt.Sprintf(consts.RedisKeyFee, "USDC"), "balance")
-	feeBTCAfter, _ := rdb.HgetCtx(ctx, fmt.Sprintf(consts.RedisKeyFee, "BTC"), "balance")
-	feeUSDCDiff := hgetDecimal(map[string]string{"balance": feeUSDCAfter}, "balance").Sub(mustDecimal(feeUSDCBefore))
-	feeBTCDiff := hgetDecimal(map[string]string{"balance": feeBTCAfter}, "balance").Sub(mustDecimal(feeBTCBefore))
-	if feeUSDCDiff.Cmp(mustDecimal("50")) < 0 {
-		t.Fatalf("fee USDC diff = %s, want >= 50", feeUSDCDiff.String())
+	feeTOKENBAfter, _ := rdb.HgetCtx(ctx, fmt.Sprintf(consts.RedisKeyFee, "TOKENB"), "balance")
+	feeTOKENAAfter, _ := rdb.HgetCtx(ctx, fmt.Sprintf(consts.RedisKeyFee, "TOKENA"), "balance")
+	feeTOKENBDiff := hgetDecimal(map[string]string{"balance": feeTOKENBAfter}, "balance").Sub(mustDecimal(feeTOKENBBefore))
+	feeTOKENADiff := hgetDecimal(map[string]string{"balance": feeTOKENAAfter}, "balance").Sub(mustDecimal(feeTOKENABefore))
+	// HINCRBYFLOAT 浮点累积尾差：费率乘法结果带 1e-15 级误差，断言留容差
+	tolerance := mustDecimal("0.000000001")
+	// fail 条件 = 期望值 - 实际差值 > 容差（实际差值允许因浮点尾差略小于期望）
+	wantMakerFee := mustDecimal(price).Mul(mustDecimal("0.001"))
+	if wantMakerFee.Sub(feeTOKENBDiff).Cmp(tolerance) > 0 {
+		t.Fatalf("fee TOKENB diff = %s, want >= %s", feeTOKENBDiff.String(), wantMakerFee.String())
 	}
-	if feeBTCDiff.Cmp(mustDecimal("0.002")) < 0 {
-		t.Fatalf("fee BTC diff = %s, want >= 0.002", feeBTCDiff.String())
+	wantTakerFee := mustDecimal("1").Mul(mustDecimal("0.002"))
+	if wantTakerFee.Sub(feeTOKENADiff).Cmp(tolerance) > 0 {
+		t.Fatalf("fee TOKENA diff = %s, want >= %s", feeTOKENADiff.String(), wantTakerFee.String())
 	}
 
 	t.Logf("chain test passed, tradeId: %v, sell: %s, buy: %s", trade.TradeID, sellOrderId, buyOrderId)

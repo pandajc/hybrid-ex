@@ -33,10 +33,34 @@ func (s TradeClearStatus) String() string {
 	return "UNKNOWN"
 }
 
-// 订单成交后的状态（order_tab.status 回写值，与下单侧 PENDING/SENT 衔接）
+// 订单状态（Redis 订单记录 hash 的 status 字段流转 + order_tab.status 回写值）
 const (
+	// OrderStatusPending 初始状态（create_order Lua 写入，relay 未处理）
+	OrderStatusPending = "PENDING"
+	// OrderStatusRelaying relay 已领取（落库/投递处理中）
+	OrderStatusRelaying = "RELAYING"
+	// OrderStatusSent 已投递撮合
+	OrderStatusSent = "SENT"
+	// OrderStatusCancelRequested 取消已请求（RELAYING/SENT 下发起取消，待撮合确认）
+	OrderStatusCancelRequested = "CANCEL_REQUESTED"
 	// OrderStatusPartialFilled 部分成交
 	OrderStatusPartialFilled = "PARTIAL_FILLED"
 	// OrderStatusFilled 完全成交
 	OrderStatusFilled = "FILLED"
+	// OrderStatusCanceled 已撤销（终态：冻结余量已解冻）
+	OrderStatusCanceled = "CANCELED"
+)
+
+// BalanceFlowType 余额流水类型（balance_flow_tab.biz_type）
+type BalanceFlowType string
+
+const (
+	// BalanceFlowTypeDeposit 链上充值（Vault deposit 事件，biz_no=txHash:logIndex）
+	BalanceFlowTypeDeposit BalanceFlowType = "DEPOSIT"
+	// BalanceFlowTypeOrderFreeze 下单冻结（available 减少，biz_no=orderId，amount 为负）
+	BalanceFlowTypeOrderFreeze BalanceFlowType = "ORDER_FREEZE"
+	// BalanceFlowTypeClearSell 清算卖出腿：卖出 token 冻结扣减（amount 为负，biz_no=tradeId）
+	BalanceFlowTypeClearSell BalanceFlowType = "CLEAR_SELL"
+	// BalanceFlowTypeClearBuy 清算买入腿：买入 token 净额（已扣手续费）入账（amount 为正，biz_no=tradeId）
+	BalanceFlowTypeClearBuy BalanceFlowType = "CLEAR_BUY"
 )

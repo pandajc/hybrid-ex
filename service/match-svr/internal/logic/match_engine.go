@@ -182,10 +182,29 @@ func (m *MatchEngine) canMatch(order *Order, oppositePrice decimal.Decimal) bool
 	return oppositePrice.Compare(order.Price) >= 0
 }
 
-// CancelOrder 撤销订单：幂等，重复取消无害（todo 订单取消的下游通知）
-func (m *MatchEngine) CancelOrder(orderID string) {
-	res := m.orderBook.RemoveOrder(orderID)
-	if !res {
-		// 幂等操作
+// 待取消登记的保留时长与容量上限：
+//   - TTL 5 分钟远大于任何正常的 Kafka 消费延迟：在途订单必然在 TTL 内到达并被
+//     消费拦截；已成交/不存在订单的登记到期丢弃，防内存泄漏
+//   - 命中判定不做 TTL 检查（登记存在即取消——取消请求在先，订单晚到晚取消仍然
+//     是用户意图）；TTL 只用于清理「永远不会再来」的登记
+//   - 容量触发清理：到达上限时先清过期，仍满则放弃本次登记（放弃保护回退为
+//     no-op，资金安全不受影响——解冻只发生在撮合确认取消之后，用户重试取消闭环）
+//
+// CancelOrder 撤销订单：从订单簿删除并同步价格档位挂单量。
+// 订单不在簿时登记待取消（pendingCancels）：取消消息可能先于在途订单消息被处理
+// （跨 topic 无顺序保证），订单到达撮合时由 ConsumePendingCancel 拦截直接取消。
+// 已完全成交的订单也会被登记（RemoveOrder false），其取消请求不产生资金动作、
+// 状态由人工/后续机制清理。返回 true 表示订单簿中实际删除（需发送取消结果）。
+func (m *MatchEngine) CancelOrder(orderID string) bool {
+	if m.orderBook.RemoveOrder(orderID) {
+		return true
 	}
+	m.orderBook.AddPendingCancel(orderID)
+	return false
+}
+
+// ConsumePendingCancel 订单到达撮合时检查是否已被请求取消（转发订单簿，
+// 登记随快照持久化跨重启保持）：命中则订单不入簿直接取消
+func (m *MatchEngine) ConsumePendingCancel(orderID string) bool {
+	return m.orderBook.ConsumePendingCancel(orderID)
 }

@@ -16,34 +16,46 @@ import (
 )
 
 var (
-	Q             = new(Query)
-	OrderTab      *orderTab
-	TradeClearTab *tradeClearTab
-	TradeTab      *tradeTab
+	Q              = new(Query)
+	BalanceFlowTab *balanceFlowTab
+	BlockScanTab   *blockScanTab
+	OrderTab       *orderTab
+	TokenTab       *tokenTab
+	TradeClearTab  *tradeClearTab
+	TradeTab       *tradeTab
 )
 
 func SetDefault(db *gorm.DB, opts ...gen.DOOption) {
 	*Q = *Use(db, opts...)
+	BalanceFlowTab = &Q.BalanceFlowTab
+	BlockScanTab = &Q.BlockScanTab
 	OrderTab = &Q.OrderTab
+	TokenTab = &Q.TokenTab
 	TradeClearTab = &Q.TradeClearTab
 	TradeTab = &Q.TradeTab
 }
 
 func Use(db *gorm.DB, opts ...gen.DOOption) *Query {
 	return &Query{
-		db:            db,
-		OrderTab:      newOrderTab(db, opts...),
-		TradeClearTab: newTradeClearTab(db, opts...),
-		TradeTab:      newTradeTab(db, opts...),
+		db:             db,
+		BalanceFlowTab: newBalanceFlowTab(db, opts...),
+		BlockScanTab:   newBlockScanTab(db, opts...),
+		OrderTab:       newOrderTab(db, opts...),
+		TokenTab:       newTokenTab(db, opts...),
+		TradeClearTab:  newTradeClearTab(db, opts...),
+		TradeTab:       newTradeTab(db, opts...),
 	}
 }
 
 type Query struct {
 	db *gorm.DB
 
-	OrderTab      orderTab
-	TradeClearTab tradeClearTab
-	TradeTab      tradeTab
+	BalanceFlowTab balanceFlowTab
+	BlockScanTab   blockScanTab
+	OrderTab       orderTab
+	TokenTab       tokenTab
+	TradeClearTab  tradeClearTab
+	TradeTab       tradeTab
 }
 
 func (q *Query) Available() bool { return q.db != nil }
@@ -52,10 +64,13 @@ func (q *Query) UnderlyingDB() *gorm.DB { return q.db }
 
 func (q *Query) clone(db *gorm.DB) *Query {
 	return &Query{
-		db:            db,
-		OrderTab:      q.OrderTab.clone(db),
-		TradeClearTab: q.TradeClearTab.clone(db),
-		TradeTab:      q.TradeTab.clone(db),
+		db:             db,
+		BalanceFlowTab: q.BalanceFlowTab.clone(db),
+		BlockScanTab:   q.BlockScanTab.clone(db),
+		OrderTab:       q.OrderTab.clone(db),
+		TokenTab:       q.TokenTab.clone(db),
+		TradeClearTab:  q.TradeClearTab.clone(db),
+		TradeTab:       q.TradeTab.clone(db),
 	}
 }
 
@@ -69,24 +84,33 @@ func (q *Query) WriteDB() *Query {
 
 func (q *Query) ReplaceDB(db *gorm.DB) *Query {
 	return &Query{
-		db:            db,
-		OrderTab:      q.OrderTab.replaceDB(db),
-		TradeClearTab: q.TradeClearTab.replaceDB(db),
-		TradeTab:      q.TradeTab.replaceDB(db),
+		db:             db,
+		BalanceFlowTab: q.BalanceFlowTab.replaceDB(db),
+		BlockScanTab:   q.BlockScanTab.replaceDB(db),
+		OrderTab:       q.OrderTab.replaceDB(db),
+		TokenTab:       q.TokenTab.replaceDB(db),
+		TradeClearTab:  q.TradeClearTab.replaceDB(db),
+		TradeTab:       q.TradeTab.replaceDB(db),
 	}
 }
 
 type queryCtx struct {
-	OrderTab      *orderTabDo
-	TradeClearTab *tradeClearTabDo
-	TradeTab      *tradeTabDo
+	BalanceFlowTab *balanceFlowTabDo
+	BlockScanTab   *blockScanTabDo
+	OrderTab       *orderTabDo
+	TokenTab       *tokenTabDo
+	TradeClearTab  *tradeClearTabDo
+	TradeTab       *tradeTabDo
 }
 
 func (q *Query) WithContext(ctx context.Context) *queryCtx {
 	return &queryCtx{
-		OrderTab:      q.OrderTab.WithContext(ctx),
-		TradeClearTab: q.TradeClearTab.WithContext(ctx),
-		TradeTab:      q.TradeTab.WithContext(ctx),
+		BalanceFlowTab: q.BalanceFlowTab.WithContext(ctx),
+		BlockScanTab:   q.BlockScanTab.WithContext(ctx),
+		OrderTab:       q.OrderTab.WithContext(ctx),
+		TokenTab:       q.TokenTab.WithContext(ctx),
+		TradeClearTab:  q.TradeClearTab.WithContext(ctx),
+		TradeTab:       q.TradeTab.WithContext(ctx),
 	}
 }
 

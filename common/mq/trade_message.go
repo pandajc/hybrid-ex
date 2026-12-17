@@ -12,7 +12,7 @@ import (
 type TradeMessage struct {
 	// TradeID 成交 ID，撮合侧 sonyflake 生成，全局唯一
 	TradeID int64 `json:"trade_id"`
-	// Market 交易对，如 BTC-USDC
+	// Market 交易对，如 TOKENA-TOKENB
 	Market string `json:"market"`
 	// Price 成交价（quote/base）
 	Price decimal.Decimal `json:"price"`

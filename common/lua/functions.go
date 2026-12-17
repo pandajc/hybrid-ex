@@ -291,3 +291,69 @@ func boolArg(b bool) string {
 	}
 	return "0"
 }
+
+// 已注册的 function 名（取消订单链路），与 ex.lua 中 redis.register_function 一致
+const (
+	FuncMarkOrderTraded  = "mark_order_traded"
+	FuncCancelOrder      = "cancel_order"
+	FuncClaimRelayOrder  = "claim_relay_order"
+	FuncMarkSentOrCancel = "mark_sent_or_cancel"
+	FuncFinalizeCancel   = "finalize_cancel"
+)
+
+// MarkOrderTraded 成交回写 Redis 订单状态（FILLED/PARTIAL_FILLED），CANCELED 终态
+// 不被改写（取消竞态下的成交：订单保持已取消，资金流转由清算照常完成）
+func MarkOrderTraded(ctx context.Context, rdb *zeroredis.Redis, orderKey, status string) error {
+	_, err := rdb.DoCtx(ctx, "fcall", FuncMarkOrderTraded, 1, orderKey,
+		status, nowUnixMilli())
+	return mapTransferResult(err)
+}
+
+// fcallStatus 执行 FCALL 并把 {ok='x'} 的 x 作为状态字符串返回；
+// 错误 reply（余额不足等）按 transfer 语义映射
+func fcallStatus(ctx context.Context, rdb *zeroredis.Redis, args []any) (string, error) {
+	v, err := rdb.DoCtx(ctx, args...)
+	if err != nil {
+		return "", mapTransferResult(err)
+	}
+	s, _ := v.(string)
+	return s, nil
+}
+
+// CancelOrder 取消订单（取消入口）：按订单状态原子分流——
+//
+//	PENDING（未 relay 处理）→ 直接解冻冻结余量、置 CANCELED，返回 "canceled"；
+//	RELAYING / SENT → 标记 cancel_requested 并压 cancel outbox pending list，
+//	  返回 "requested"（异步经撮合确认后由 FinalizeCancel 解冻）；
+//	已是 CANCELED → "duplicate"（重复请求幂等）。
+//
+// keys = [订单记录key, 冻结记录key, 余额key, cancel outbox pending list key]
+func CancelOrder(ctx context.Context, rdb *zeroredis.Redis,
+	orderKey, freezeKey, balanceKey, cancelPendingKey, orderId, wallet string) (string, error) {
+	return fcallStatus(ctx, rdb, []any{"fcall", FuncCancelOrder, 4,
+		orderKey, freezeKey, balanceKey, cancelPendingKey,
+		orderId, wallet, nowUnixMilli()})
+}
+
+// ClaimRelayOrder relay 领取订单（处理前原子领取）：
+// PENDING/RELAYING → 置 RELAYING 返回 "claimed"（继续落库+投递）；
+// CANCELED → "canceled"（跳过落库与投递，解冻已由 CancelOrder 完成）；
+// SENT → "sent"（置 SENT 后未出队的重投，跳过避免重复投递撮合）
+func ClaimRelayOrder(ctx context.Context, rdb *zeroredis.Redis, orderKey string) (string, error) {
+	return fcallStatus(ctx, rdb, []any{"fcall", FuncClaimRelayOrder, 1, orderKey, nowUnixMilli()})
+}
+
+// MarkSentOrCancel relay 投递前原子检查（防「取消插入 relay 处理中窗口」）：
+// CANCEL_REQUESTED → 不投递，解冻置 CANCELED 返回 "canceled"；
+// 其他 → 置 SENT 返回 "sent"（调用方发撮合 MQ）
+func MarkSentOrCancel(ctx context.Context, rdb *zeroredis.Redis, orderKey, freezeKey, balanceKey string) (string, error) {
+	return fcallStatus(ctx, rdb, []any{"fcall", FuncMarkSentOrCancel, 3,
+		orderKey, freezeKey, balanceKey, nowUnixMilli()})
+}
+
+// FinalizeCancel 撮合取消确认（取消结果消费调用）：解冻冻结记录余量、订单置
+// CANCELED，返回 "canceled"；重复结果消息返回 "duplicate"
+func FinalizeCancel(ctx context.Context, rdb *zeroredis.Redis, balanceKey, freezeKey, orderKey string) (string, error) {
+	return fcallStatus(ctx, rdb, []any{"fcall", FuncFinalizeCancel, 3,
+		balanceKey, freezeKey, orderKey, nowUnixMilli()})
+}

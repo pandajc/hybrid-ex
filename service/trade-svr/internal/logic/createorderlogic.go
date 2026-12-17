@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"hybrid-ex/common/consts"
+	"hybrid-ex/common/dao"
 	"hybrid-ex/common/lua"
 	"hybrid-ex/service/trade-svr/internal/svc"
 	"hybrid-ex/service/trade-svr/trade_svr"
@@ -26,7 +27,7 @@ import (
 type Order struct {
 	OrderID      string           `json:"order_id"`      // 订单 ID
 	Wallet       string           `json:"wallet"`        // 钱包地址
-	Market       string           `json:"market"`        // 交易对 (如 BTC-USDC)
+	Market       string           `json:"market"`        // 交易对 (如 TOKENA-TOKENB)
 	Side         consts.OrderSide `json:"side"`          // 买/卖
 	Type         consts.OrderType `json:"type"`          // 订单类型
 	Price        decimal.Decimal  `json:"price"`         // 价格（市价单为 0）
@@ -55,6 +56,15 @@ func (l *CreateOrderLogic) CreateOrder(in *trade_svr.CreateOrderRequest) (*trade
 	}
 	if err := validateCreateOrder(in); err != nil {
 		return nil, err
+	}
+	// 用户冻结检查：链上强制提现（forceWithdraw）事件已把用户冻结（ex:frozen:{wallet}），
+	// 有标记禁止下单，解冻需人工删除 Redis key
+	frozen, err := l.svcCtx.Rdb.ExistsCtx(l.ctx, fmt.Sprintf(consts.RedisKeyUserFrozen, strings.ToLower(wallet)))
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "check user frozen: %v", err)
+	}
+	if frozen {
+		return nil, status.Error(codes.FailedPrecondition, "user frozen")
 	}
 
 	amount, err := parseDecimal(in.Amount, "amount")
@@ -146,6 +156,22 @@ func (l *CreateOrderLogic) CreateOrder(in *trade_svr.CreateOrderRequest) (*trade
 	logc.Infof(l.ctx, "order created, wallet: %v, orderId: %v, market: %v, freezeToken: %v, freezeAmount: %v",
 		wallet, in.OrderId, in.Market, freezeToken, freezeAmount.String())
 
+	// 下单流水：冻结量记负数（available 视角），(ORDER_FREEZE, orderId) 唯一幂等；
+	// Lua 重复下单（nonce duplicate）返回成功但冻结不重复 → 流水唯一键兜底不重复记录
+	flowDAO := dao.NewBalanceFlowDAO(l.svcCtx.Db)
+	if _, err := flowDAO.InsertClaim(l.ctx, &dao.BalanceFlow{
+		Wallet:      wallet,
+		Token:       freezeToken,
+		BizType:     string(consts.BalanceFlowTypeOrderFreeze),
+		BizNo:       in.OrderId,
+		Amount:      freezeAmount.Neg(),
+		TxHash:      "",
+		BlockNumber: 0,
+	}); err != nil {
+		// 流水失败返回错误：冻结已发生，用户重试走 nonce 幂等成功后流水补齐
+		return nil, status.Errorf(codes.Internal, "insert order freeze flow: %v", err)
+	}
+
 	return &trade_svr.CreateOrderResponse{
 		OrderId: in.OrderId,
 		Status:  "PENDING",
@@ -203,12 +229,12 @@ func parseDecimal(s, name string) (decimal.Decimal, error) {
 	return d, nil
 }
 
-// splitMarket 拆分交易对为 base/quote token，格式 BASE-QUOTE（如 BTC-USDC）
+// splitMarket 拆分交易对为 base/quote token，格式 BASE-QUOTE（如 TOKENA-TOKENB）
 func splitMarket(market string) (base, quote string, err error) {
 	parts := strings.Split(market, "-")
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
 		return "", "", status.Errorf(codes.InvalidArgument,
-			"invalid market %q, expect BASE-QUOTE e.g. BTC-USDC", market)
+			"invalid market %q, expect BASE-QUOTE e.g. TOKENA-TOKENB", market)
 	}
 	return parts[0], parts[1], nil
 }

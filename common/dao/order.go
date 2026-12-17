@@ -2,11 +2,14 @@ package dao
 
 import (
 	"context"
+	"strings"
 
+	"hybrid-ex/common/consts"
 	"hybrid-ex/common/dao/model"
 	"hybrid-ex/common/dao/query"
 
 	"github.com/shopspring/decimal"
+	"gorm.io/gen/field"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -24,6 +27,12 @@ type OrderDAO interface {
 	// 同一笔成交重复回写不会叠加），0 行更新说明订单尚未落库，返回 gorm.ErrRecordNotFound
 	UpdateRemainAndStatus(ctx context.Context, orderId string,
 		remainAmount decimal.Decimal, status string) error
+	// UpdateStatus 订单状态置为给定值（幂等，撮合取消确认回写 CANCELED 等），
+	// 0 行更新说明订单尚未落库，返回 gorm.ErrRecordNotFound
+	UpdateStatus(ctx context.Context, orderId string, status string) error
+	// FindOpenOrdersByWallet 指定钱包查询全部未终态订单：初始（PENDING）+ 未完全
+	// 成交（PARTIAL_FILLED），按创建时间升序返回；无挂单返回空切片
+	FindOpenOrdersByWallet(ctx context.Context, wallet string) ([]*Order, error)
 }
 
 type orderDAO struct {
@@ -52,14 +61,40 @@ func (d *orderDAO) FindByOrderId(ctx context.Context, orderId string) (*Order, e
 
 func (d *orderDAO) UpdateRemainAndStatus(ctx context.Context, orderId string,
 	remainAmount decimal.Decimal, status string) error {
+	// status 用条件更新防覆盖：CANCELED 是终态，取消竞态窗口下的成交回写不改写
+	// 取消状态（remain_amount 照常回写——成交是既成事实）；updated_at 由 gorm
+	// 按字段名约定自动填充，显式赋值会与自动填充重复
 	info, err := d.q.OrderTab.WithContext(ctx).
-		Where(d.q.OrderTab.OrderID.Eq(orderId)).
+		Where(
+			d.q.OrderTab.OrderID.Eq(orderId),
+			d.q.OrderTab.Status.Neq(consts.OrderStatusCanceled),
+		).
 		UpdateSimple(
 			d.q.OrderTab.RemainAmount.Value(remainAmount),
 			d.q.OrderTab.Status.Value(status),
-			// updated_at 由 gorm 按字段名约定自动填充，显式赋值会与自动填充
-			// 重复（PG 报 "multiple assignments to same column updated_at"）
 		)
+	if err != nil {
+		return err
+	}
+	// status 条件未命中（订单已 CANCELED）：remain 仍需回写（成交是事实）
+	if info.RowsAffected == 0 {
+		return d.updateRemainOnly(ctx, orderId, remainAmount)
+	}
+	return nil
+}
+
+// updateRemainOnly 仅回写剩余数量（订单已 CANCELED 时的成交回写路径）
+func (d *orderDAO) updateRemainOnly(ctx context.Context, orderId string, remainAmount decimal.Decimal) error {
+	info, err := d.q.OrderTab.WithContext(ctx).
+		Where(d.q.OrderTab.OrderID.Eq(orderId)).
+		UpdateSimple(d.q.OrderTab.RemainAmount.Value(remainAmount))
+	if err != nil {
+		return err
+	}
+	if info.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
 	if err != nil {
 		return err
 	}
@@ -69,4 +104,33 @@ func (d *orderDAO) UpdateRemainAndStatus(ctx context.Context, orderId string,
 		return gorm.ErrRecordNotFound
 	}
 	return nil
+}
+
+// UpdateStatus 订单状态置为给定值（updated_at 由 gorm 自动填充）
+func (d *orderDAO) UpdateStatus(ctx context.Context, orderId string, status string) error {
+	info, err := d.q.OrderTab.WithContext(ctx).
+		Where(d.q.OrderTab.OrderID.Eq(orderId)).
+		UpdateSimple(d.q.OrderTab.Status.Value(status))
+	if err != nil {
+		return err
+	}
+	if info.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
+// FindOpenOrdersByWallet 指定钱包查询未终态订单：初始（PENDING）+ 未完全成交
+// （PARTIAL_FILLED），按创建时间升序；无挂单返回空切片。
+// wallet 用 lower() 匹配：链上事件的钱包地址是全小写 hex，DB 里 wallet 可能带大小写
+// （下单 metadata 原样入库），大小写不敏感才不漏单
+func (d *orderDAO) FindOpenOrdersByWallet(ctx context.Context, wallet string) ([]*Order, error) {
+	lowerWallet := field.NewString("", "wallet").Lower()
+	return d.q.OrderTab.WithContext(ctx).
+		Where(
+			lowerWallet.Eq(strings.ToLower(wallet)),
+			d.q.OrderTab.Status.In(consts.OrderStatusPending, consts.OrderStatusPartialFilled),
+		).
+		Order(d.q.OrderTab.CreatedAt).
+		Find()
 }

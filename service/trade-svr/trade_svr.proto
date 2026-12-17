@@ -30,6 +30,17 @@ message CreateOrderResponse {
   string status = 2;
 }
 
+// CancelOrder 取消订单请求
+// wallet 不在消息中传递,从 gRPC metadata(context)中获取
+message CancelOrderRequest {
+  string order_id = 1;  // 必填
+}
+
+message CancelOrderResponse {
+  string order_id = 1;
+  string status = 2;  // CANCELED 直接取消完成 / CANCEL_REQUESTED 已请求取消（异步经撮合确认）
+}
+
 
 message RecentTradesReq {
   string market = 1;
@@ -67,6 +78,7 @@ message RecentSettlementsResp {
 service Trade_svr {
   rpc Ping(Request) returns(Response);
   rpc CreateOrder(CreateOrderRequest) returns(CreateOrderResponse);
+  rpc CancelOrder(CancelOrderRequest) returns(CancelOrderResponse);
   // GetRecentTrades 最近成交流水（trade_tab 按 trade_time 降序）
   rpc GetRecentTrades(RecentTradesReq) returns(RecentTradesResp);
   // GetRecentSettlements 最近链上结算（上链未实现，当前由 trade-svr 生成 mock）

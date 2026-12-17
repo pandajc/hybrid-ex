@@ -53,13 +53,25 @@ type KafkaConsumerConfig struct {
 	TradeTopic string `json:",default=match_trade"`
 	// TradeGroup 消费组
 	TradeGroup string `json:",default=trade_consumer"`
+	// FlowTopic 链上充值流水主题（chain-svr 扫描 Vault contract 充值事件产生）
+	FlowTopic string `json:",default=balance_flow"`
+	// FlowGroup 充值流水消费组
+	FlowGroup string `json:",default=balance_flow_consumer"`
+	// ForceWithdrawTopic 强制提现申请主题（chain-svr 扫描 ApplyForceWithdrawEvent 产生）
+	ForceWithdrawTopic string `json:",default=force_withdraw"`
+	// ForceWithdrawGroup 强制提现消费组
+	ForceWithdrawGroup string `json:",default=force_withdraw_consumer"`
+	// CancelResultTopic 撮合取消结果主题（撮合引擎成功删除订单后发）
+	CancelResultTopic string `json:",default=order_cancel_result"`
+	// CancelResultGroup 取消结果消费组
+	CancelResultGroup string `json:",default=cancel_result_consumer"`
 }
 
 // ClearConfig 清算配置
 type ClearConfig struct {
-	// MakerFeeRate maker 挂单方手续费率（对收到的币种计费）
+	// MakerFeeRate maker 挂单方手续费率（对收到的token计费）
 	MakerFeeRate string `json:",default=0.001"`
-	// TakerFeeRate taker 主动方手续费率（对收到的币种计费）
+	// TakerFeeRate taker 主动方手续费率（对收到的token计费）
 	TakerFeeRate string `json:",default=0.002"`
 	// IdemTTL Redis 清算幂等键 TTL：需覆盖「DB 状态标记延迟 + 补偿扫描间隔」，过期后重复清算只能靠 DB 状态防
 	IdemTTL time.Duration `json:",default=24h"`

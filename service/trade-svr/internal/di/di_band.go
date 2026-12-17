@@ -29,6 +29,7 @@ func InitializeApp(ctx context.Context) (*app.App, error) {
 	tradeDAO := kessoku.Bind[dao.TradeDAO](kessoku.Provide(dao.NewTradeDAO)).Fn()(db)
 	orderDAO := kessoku.Bind[dao.OrderDAO](kessoku.Provide(dao.NewOrderDAO)).Fn()(db)
 	clearOpDAO := kessoku.Bind[dao.ClearOpDAO](kessoku.Provide(dao.NewClearOpDAO)).Fn()(db)
+	balanceFlowDAO := kessoku.Bind[dao.BalanceFlowDAO](kessoku.Provide(dao.NewBalanceFlowDAO)).Fn()(db)
 	tradeSvrServer := kessoku.Provide(server.NewTradeSvrServer).Fn()(serviceContext, tradeDAO)
 	var err1 error
 	outboxRelay, err1 := kessoku.Provide(logic.NewOutboxRelay).Fn()(serviceContext, orderDAO)
@@ -37,17 +38,35 @@ func InitializeApp(ctx context.Context) (*app.App, error) {
 		return zero, err1
 	}
 	var err2 error
-	tradeConsumer, err2 := kessoku.Provide(logic.NewTradeConsumer).Fn()(ctx, serviceContext, tradeDAO, clearOpDAO, orderDAO)
+	forceWithdrawConsumer, err2 := kessoku.Provide(logic.NewForceWithdrawConsumer).Fn()(ctx, serviceContext, orderDAO)
 	if err2 != nil {
 		var zero *app.App
 		return zero, err2
 	}
 	var err3 error
-	clearCompensator, err3 := kessoku.Provide(logic.NewClearCompensator).Fn()(ctx, serviceContext, tradeDAO, clearOpDAO, orderDAO)
+	orderCancelResultConsumer, err3 := kessoku.Provide(logic.NewOrderCancelResultConsumer).Fn()(ctx, serviceContext, orderDAO)
 	if err3 != nil {
 		var zero *app.App
 		return zero, err3
 	}
-	app0 := kessoku.Provide(app.NewApp).Fn()(config0, tradeSvrServer, outboxRelay, tradeConsumer, clearCompensator)
+	var err4 error
+	tradeConsumer, err4 := kessoku.Provide(logic.NewTradeConsumer).Fn()(ctx, serviceContext, tradeDAO, clearOpDAO, orderDAO)
+	if err4 != nil {
+		var zero *app.App
+		return zero, err4
+	}
+	var err5 error
+	clearCompensator, err5 := kessoku.Provide(logic.NewClearCompensator).Fn()(ctx, serviceContext, tradeDAO, clearOpDAO, orderDAO)
+	if err5 != nil {
+		var zero *app.App
+		return zero, err5
+	}
+	var err6 error
+	balanceFlowConsumer, err6 := kessoku.Provide(logic.NewBalanceFlowConsumer).Fn()(ctx, serviceContext, balanceFlowDAO)
+	if err6 != nil {
+		var zero *app.App
+		return zero, err6
+	}
+	app0 := kessoku.Provide(app.NewApp).Fn()(config0, tradeSvrServer, outboxRelay, tradeConsumer, clearCompensator, balanceFlowConsumer, forceWithdrawConsumer, orderCancelResultConsumer)
 	return app0, nil
 }

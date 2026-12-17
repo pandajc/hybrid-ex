@@ -49,7 +49,7 @@ type TradeClearing struct {
 	tradeDAO dao.TradeDAO
 	opDAO    dao.ClearOpDAO
 	orderDAO dao.OrderDAO
-	// makerRate/takerRate 手续费率（对收到的币种计费）
+	// makerRate/takerRate 手续费率（对收到的token计费）
 	makerRate, takerRate decimal.Decimal
 	// idemTTL Redis 清算幂等键 TTL
 	idemTTL time.Duration
@@ -90,8 +90,16 @@ func NewTradeClearing(ctx context.Context, svcCtx *svc.ServiceContext, tradeDAO 
 //   - 业务性失败 → 成交已置「清算失败待人工」，消息照常 commit，补偿扫描不再扫到；
 //   - 全部成功 → trade_tab.clear_status 置为清算完成。
 func (c *TradeClearing) Resume(ctx context.Context, row *dao.Trade) error {
-	// 1. 订单回写（幂等，置为成交消息里的绝对值）
+	// 1. 订单回写（幂等，置为成交消息里的绝对值）。
+	// ErrClearBusiness（订单缺失超时升级为确定性失败）：成交已置「清算失败待人工」，
+	// 返回 nil 让消费端 commit 跳过，告警人工处理——否则消费端按瞬时错误无限重试，
+	// 毒消息堵死分区（订单行永久缺失，重试不可能成功）
 	if err := c.applyOrders(ctx, row); err != nil {
+		if errors.Is(err, ErrClearBusiness) {
+			logc.Errorf(ctx, "TRADE CLEAR MANUAL FIX REQUIRED: applyOrders deterministic failure, tradeId: %v, err: %v",
+				row.TradeID, err)
+			return nil
+		}
 		return err
 	}
 	// 2. 三个清算操作并发执行
@@ -165,7 +173,11 @@ func (c *TradeClearing) execOpTx(ctx context.Context, tx *gorm.DB, row *dao.Trad
 	}
 	luaErr := c.execLua(ctx, row, op)
 	if luaErr == nil {
-		return nil // 占位行即成功标记，随事务提交生效 —— 行存在即操作成功
+		// 清算流水与占位行同事务写入：行存在即成功，重投/续作不会重复记录
+		if err := c.writeFlowTx(ctx, tx, row, op); err != nil {
+			return err
+		}
+		return nil // 占位行+流水同事务提交生效 —— 行存在即操作成功
 	}
 	if errors.Is(luaErr, lua.ErrInsufficientBalance) {
 		// 业务性失败：删除占位行 + 成交置「清算失败待人工」同一事务提交；
@@ -234,7 +246,7 @@ func (c *TradeClearing) clearSide(ctx context.Context, row *dao.Trade, op dao.Tr
 	if err != nil {
 		return err
 	}
-	// 手续费按角色计：taker 用 taker 费率，maker 用 maker 费率，从收到的币种中扣除
+	// 手续费按角色计：taker 用 taker 费率，maker 用 maker 费率，从收到的token中扣除
 	rate := c.makerRate
 	if isTaker {
 		rate = c.takerRate
@@ -309,6 +321,9 @@ func (c *TradeClearing) applyOrders(ctx context.Context, row *dao.Trade) error {
 		}
 		return fmt.Errorf("update taker order %s: %w", row.TakerOrderID, err)
 	}
+	if err := c.markOrderTradedRedis(ctx, row.TakerWallet, row.TakerOrderID, takerStatus); err != nil {
+		return err
+	}
 	makerStatus := consts.OrderStatusPartialFilled
 	if row.MakerRemain.Sign() == 0 {
 		makerStatus = consts.OrderStatusFilled
@@ -318,6 +333,19 @@ func (c *TradeClearing) applyOrders(ctx context.Context, row *dao.Trade) error {
 			return err
 		}
 		return fmt.Errorf("update maker order %s: %w", row.MakerOrderID, err)
+	}
+	if err := c.markOrderTradedRedis(ctx, row.MakerWallet, row.MakerOrderID, makerStatus); err != nil {
+		return err
+	}
+	return nil
+}
+
+// markOrderTradedRedis 成交状态同步到 Redis 订单记录（与手续费入账、余额增减并列
+// 的清算分支操作）：mark_order_traded Lua 原子执行，CANCELED 终态不被成交改写
+func (c *TradeClearing) markOrderTradedRedis(ctx context.Context, wallet, orderId, status string) error {
+	orderKey := fmt.Sprintf(consts.RedisKeyOrder, wallet, orderId)
+	if err := lua.MarkOrderTraded(ctx, c.svcCtx.Rdb, orderKey, status); err != nil {
+		return fmt.Errorf("mark order traded redis, orderId: %s: %w", orderId, err)
 	}
 	return nil
 }
@@ -359,4 +387,82 @@ func buyerOf(row *dao.Trade) (string, string) {
 		return row.TakerWallet, row.TakerOrderID
 	}
 	return row.MakerWallet, row.MakerOrderID
+}
+
+// writeFlowTx 清算流水：与占位行同一 DB 事务写入，行存在即成功。
+// ClearOpFee 不写用户流水（手续费入全局手续费账户 ex:fee:{token}，非用户侧变动）。
+// 金额口径与 clearSide 一致：买入净额 = 收到额 - 手续费（费率按 taker/maker 角色）。
+func (c *TradeClearing) writeFlowTx(ctx context.Context, tx *gorm.DB, row *dao.Trade, op dao.TradeOp) error {
+	if op == dao.ClearOpFee {
+		return nil
+	}
+	rows, err := c.flowRowsForOp(row, op)
+	if err != nil {
+		return err
+	}
+	flowTx := dao.NewBalanceFlowDAO(tx)
+	for _, r := range rows {
+		if _, err := flowTx.InsertClaim(ctx, r); err != nil {
+			return fmt.Errorf("insert clear flow, tradeId %d bizType %s: %w", row.TradeID, r.BizType, err)
+		}
+	}
+	return nil
+}
+
+// flowRowsForOp 组装单个清算操作的流水行（卖出腿负、买入腿净额正），金额口径与
+// clearSide 一致：买入净额 = 收到额 - 手续费（费率按 taker/maker 角色）
+func (c *TradeClearing) flowRowsForOp(row *dao.Trade, op dao.TradeOp) ([]*dao.BalanceFlow, error) {
+	base, quote, err := splitMarket(row.Market)
+	if err != nil {
+		return nil, err
+	}
+	var wallet, soldToken, boughtToken string
+	var soldAmount, received decimal.Decimal
+	switch op {
+	case dao.ClearOpSeller:
+		wallet, _ = sellerOf(row)
+		soldToken, boughtToken = base, quote
+		soldAmount, received = row.Amount, row.QuoteAmount
+	case dao.ClearOpBuyer:
+		wallet, _ = buyerOf(row)
+		soldToken, boughtToken = quote, base
+		soldAmount, received = row.QuoteAmount, row.Amount
+	case dao.ClearOpFee:
+		return nil, nil
+	}
+	// 手续费按角色计：taker 用 taker 费率，maker 用 maker 费率，从收到的token中扣除
+	rate := c.makerRate
+	if isTakerOf(row, op) {
+		rate = c.takerRate
+	}
+	boughtNet := received.Sub(received.Mul(rate))
+	now := time.Now()
+	// biz_no 带 op 区分：seller/buyer 两个清算操作各自写一卖一买两条流水，
+	// 同 (biz_type, biz_no) 唯一键下必须互不冲突
+	bizNo := fmt.Sprintf("%d:%d", row.TradeID, op)
+	return []*dao.BalanceFlow{
+		{
+			Wallet: wallet, Token: soldToken,
+			BizType: string(consts.BalanceFlowTypeClearSell), BizNo: bizNo,
+			Amount:    soldAmount.Neg(),
+			CreatedAt: now,
+		},
+		{
+			Wallet: wallet, Token: boughtToken,
+			BizType: string(consts.BalanceFlowTypeClearBuy), BizNo: bizNo,
+			Amount:    boughtNet,
+			CreatedAt: now,
+		},
+	}, nil
+}
+
+// isTakerOf 该清算操作对应的订单是否 taker（费率角色判断，与 clearSide 口径一致）
+func isTakerOf(row *dao.Trade, op dao.TradeOp) bool {
+	switch op {
+	case dao.ClearOpSeller:
+		return consts.OrderSide(row.TakerSide) == consts.OrderSideAsk
+	case dao.ClearOpBuyer:
+		return consts.OrderSide(row.TakerSide) == consts.OrderSideBid
+	}
+	return false
 }

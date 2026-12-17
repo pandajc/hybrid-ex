@@ -183,9 +183,134 @@ local function create_order(keys, args)
     return {ok = 'success'}
 end
 
--- todo 取消订单解冻余额
+-- 直接取消的公共尾部：解冻冻结记录余量（frozen → available，先 settled 后 pending
+-- 对称回退）、订单置 CANCELED、删冻结记录；由 cancel_order（PENDING 直接取消）与
+-- mark_sent_or_cancel（CANCEL_REQUESTED 跳过投递）复用
+local function do_cancel(order_key, freeze_key, bal_key, now)
+    local settled_amount = hget_and_to_number(freeze_key, 'settled_amount')
+    local pending_amount = hget_and_to_number(freeze_key, 'pending_amount')
+    local transfers = {}
+    if settled_amount > 0 then
+        transfers[#transfers + 1] = {FLD_SETTLED_FROZEN, FLD_SETTLED_AVAILABLE, settled_amount}
+    end
+    if pending_amount > 0 then
+        transfers[#transfers + 1] = {FLD_PENDING_FROZEN, FLD_PENDING_AVAILABLE, pending_amount}
+    end
+    local err = transfer_fields(bal_key, transfers, now)
+    if err then
+        return {err = err}
+    end
+    update_balance_version_and_time(bal_key, now)
+    redis.call('HSET', order_key, 'status', 'CANCELED', 'updated_at', now)
+    redis.call('DEL', freeze_key)
+end
+
+-- 取消订单（取消入口，CancelOrder 接口 / 强制提现批量撤单共用）：
+-- keys = [订单记录key, 冻结记录key, 余额key, cancel outbox pending list key]
+-- args = [order_id, wallet, now]
+-- 按订单状态分流（单 Lua 原子，无竞态窗口）：
+--   CANCELED → {ok='duplicate'}（重复请求幂等）
+--   PENDING（未 relay 处理）→ 直接取消：解冻冻结余量、置 CANCELED、删冻结记录；
+--     不进撮合（relay claim 到 CANCELED 会跳过落库与投递）→ {ok='canceled'}
+--   RELAYING / SENT（relay 处理中或已投递撮合）→ 异步取消：订单标记 cancel_requested
+--     并压 cancel outbox pending list，由 cancel relay 发撮合引擎，撮合确认后解冻
+--     → {ok='requested'}（已标记过不重复压队，cancel 重试幂等）
 local function cancel_order(keys, args)
-    -- 
+    local order_key = keys[1]
+    local freeze_key = keys[2]
+    local bal_key = keys[3]
+    local cancel_pending_key = keys[4]
+    local order_id = args[1]
+    local wallet = args[2]
+    local now = args[3]
+
+    local status = redis.call('HGET', order_key, 'status') or 'PENDING'
+    if status == 'CANCELED' then
+        return {ok = 'duplicate'}
+    end
+    if status == 'FILLED' then
+        -- 完全成交终态不可取消（冻结余量已为 0，无资金动作），由调用方返回真实状态
+        return {ok = 'filled'}
+    end
+    if status == 'PENDING' then
+        do_cancel(order_key, freeze_key, bal_key, now)
+        return {ok = 'canceled'}
+    end
+    if redis.call('HGET', order_key, 'cancel_requested') == '1' then
+        return {ok = 'requested'}
+    end
+    -- status 真实流转到 CANCEL_REQUESTED（mark_sent_or_cancel 依赖该状态拦截
+    -- relay 重投窗口的投递），cancel_requested 字段保留为请求标记
+    redis.call('HSET', order_key, 'status', 'CANCEL_REQUESTED', 'cancel_requested', '1', 'updated_at', now)
+    redis.call('RPUSH', cancel_pending_key, cjson.encode({id = order_id, wallet = wallet}))
+    return {ok = 'requested'}
+end
+
+-- relay 领取订单（outbox relay 处理前原子领取）：
+-- keys = [订单记录key]，args = [now]
+--   PENDING → 置 RELAYING 返回 {ok='claimed'}（继续落库+投递）
+--   CANCELED → {ok='canceled'}（跳过落库与投递，解冻已由 cancel_order 完成）
+--   RELAYING → 置 RELAYING（重投重入幂等）返回 {ok='claimed'}
+--   SENT → {ok='sent'}（置 SENT 后未出队的重投，跳过避免重复投递撮合）
+local function claim_relay_order(keys, args)
+    local order_key = keys[1]
+    local now = args[1]
+    local status = redis.call('HGET', order_key, 'status') or 'PENDING'
+    if status == 'CANCELED' then
+        return {ok = 'canceled'}
+    end
+    if status == 'SENT' or status == 'FILLED' or status == 'PARTIAL_FILLED' then
+        -- SENT（置 SENT 后未出队的重投）/ 成交终态（重投晚于成交回写）：跳过
+        return {ok = 'sent'}
+    end
+    redis.call('HSET', order_key, 'status', 'RELAYING', 'updated_at', now)
+    return {ok = 'claimed'}
+end
+
+-- relay 投递前原子检查（防「取消插入 relay 处理中窗口」）：
+-- keys = [订单记录key, 冻结记录key, 余额key]，args = [now]
+--   CANCEL_REQUESTED → 不投递：订单未进撮合，冻结全额原地解冻置 CANCELED
+--     （复用 do_cancel）→ {ok='canceled'}
+--   CANCELED → {ok='canceled'}（幂等）
+--   其他（RELAYING）→ 置 SENT → {ok='sent'}（调用方发撮合 MQ）
+local function mark_sent_or_cancel(keys, args)
+    local order_key = keys[1]
+    local freeze_key = keys[2]
+    local bal_key = keys[3]
+    local now = args[1]
+    local status = redis.call('HGET', order_key, 'status') or 'PENDING'
+    if status == 'CANCEL_REQUESTED' then
+        do_cancel(order_key, freeze_key, bal_key, now)
+        return {ok = 'canceled'}
+    end
+    if status == 'CANCELED' then
+        return {ok = 'canceled'}
+    end
+    if status == 'FILLED' or status == 'PARTIAL_FILLED' then
+        -- 重投晚于成交回写：成交终态不被改回 SENT
+        return {ok = 'sent'}
+    end
+    redis.call('HSET', order_key, 'status', 'SENT', 'updated_at', now)
+    return {ok = 'sent'}
+end
+
+-- 撮合取消确认（撮合引擎成功删除订单后 trade-svr 结果消费调用）：
+-- keys = [余额key, 冻结记录key, 订单记录key]，args = [now]
+-- 解冻冻结记录余量、订单置 CANCELED；已取消过（重复结果消息）返回 duplicate
+local function finalize_cancel(keys, args)
+    local bal_key = keys[1]
+    local freeze_key = keys[2]
+    local order_key = keys[3]
+    local now = args[1]
+    local status = redis.call('HGET', order_key, 'status') or 'PENDING'
+    if status == 'CANCELED' then
+        return {ok = 'duplicate'}
+    end
+    if redis.call('EXISTS', freeze_key) ~= 1 then
+        return {ok = 'duplicate'}
+    end
+    do_cancel(order_key, freeze_key, bal_key, now)
+    return {ok = 'canceled'}
 end
 
 
@@ -301,4 +426,23 @@ redis.register_function('transfer_field_balance', transfer_field_balance)
 redis.register_function('clear_trade', clear_trade)
 redis.register_function('credit_fee', credit_fee)
 redis.register_function('settle', settle)
+-- 成交回写订单状态（清算 applyOrders 与手续费/余额增减并列的分支操作）：
+-- keys = [订单记录key]，args = [status(FILLED/PARTIAL_FILLED), now]
+-- CANCELED 是终态：取消竞态窗口下的成交不改写取消状态（撮合在取消前已成交的部分
+-- 照常清算，但订单终态保持已取消）；其余状态直接流转
+local function mark_order_traded(keys, args)
+    local order_key = keys[1]
+    local status = redis.call('HGET', order_key, 'status') or 'PENDING'
+    if status == 'CANCELED' then
+        return {ok = 'canceled_skip'}
+    end
+    redis.call('HSET', order_key, 'status', args[1], 'updated_at', args[2])
+    return {ok = 'success'}
+end
+
 redis.register_function('create_order', create_order)
+redis.register_function('mark_order_traded', mark_order_traded)
+redis.register_function('cancel_order', cancel_order)
+redis.register_function('claim_relay_order', claim_relay_order)
+redis.register_function('mark_sent_or_cancel', mark_sent_or_cancel)
+redis.register_function('finalize_cancel', finalize_cancel)

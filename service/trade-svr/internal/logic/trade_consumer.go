@@ -57,7 +57,6 @@ func (s *TradeConsumer) Start(ctx context.Context) {
 	go s.loop()
 }
 
-
 func (s *TradeConsumer) loop() {
 	logc.Infof(s.ctx, "trade consumer started, topic: %s, group: %s",
 		s.svcCtx.Config.Kafka.TradeTopic, s.svcCtx.Config.Kafka.TradeGroup)

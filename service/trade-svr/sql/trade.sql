@@ -44,7 +44,7 @@ CREATE INDEX IF NOT EXISTS idx_trade_tab_unclear ON trade_tab (updated_at) WHERE
 
 COMMENT ON TABLE trade_tab IS '成交表';
 COMMENT ON COLUMN trade_tab.trade_id IS '成交 ID，撮合侧 sonyflake 生成';
-COMMENT ON COLUMN trade_tab.market IS '交易对，如 BTC-USDC';
+COMMENT ON COLUMN trade_tab.market IS '交易对，如 TOKENA-TOKENB';
 COMMENT ON COLUMN trade_tab.price IS '成交价（quote/base）';
 COMMENT ON COLUMN trade_tab.amount IS '成交数量（base）';
 COMMENT ON COLUMN trade_tab.quote_amount IS '成交额 = price * amount（quote）';

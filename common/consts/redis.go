@@ -39,7 +39,16 @@ const (
 	// 把订单记录搬运到撮合 MQ
 	RedisKeyOutboxPending = "ex:outbox:order:pending"
 
+	// RedisKeyOutboxCancelPending 取消订单 outbox pending list（全局）：
+	// cancel_order Lua 对 RELAYING/SENT 订单压入，cancel relay 消费发撮合引擎
+	RedisKeyOutboxCancelPending = "ex:outbox:cancel:pending"
+
 	// RedisKeyOutboxSequence 订单投递序列号计数器（全局，INCR 分配）
 	// relay 发撮合 MQ 前分配，全局单调递增（对单个 market 也单调），用于撮合侧幂等
 	RedisKeyOutboxSequence = "ex:outbox:order:seq"
+
+	// RedisKeyUserFrozen 用户冻结标记 key：fmt.Sprintf(RedisKeyUserFrozen, wallet)
+	// 用户链上强制提现（forceWithdraw）事件触发时置 1，无 TTL 永久生效；
+	// 有标记的用户禁止再下单，解冻需人工删除该 key（链上提现后账户状态需人工核对）
+	RedisKeyUserFrozen = "ex:frozen:{%[1]s}"
 )

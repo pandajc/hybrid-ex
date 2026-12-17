@@ -16,7 +16,7 @@ const TableNameOrderTab = "order_tab"
 type OrderTab struct {
 	OrderID      string          `gorm:"column:order_id;primaryKey;comment:订单号" json:"order_id"`                         // 订单号
 	Wallet       string          `gorm:"column:wallet;not null;comment:钱包地址" json:"wallet"`                              // 钱包地址
-	Market       string          `gorm:"column:market;not null;comment:交易对，如 BTC-USDC" json:"market"`                    // 交易对，如 BTC-USDC
+	Market       string          `gorm:"column:market;not null;comment:交易对，如 TOKENA-TOKENB" json:"market"`               // 交易对，如 TOKENA-TOKENB
 	Side         int16           `gorm:"column:side;not null;comment:方向：1 买 2 卖（consts.OrderSide）" json:"side"`          // 方向：1 买 2 卖（consts.OrderSide）
 	Type         int16           `gorm:"column:type;not null;comment:类型：1 限价 2 市价（consts.OrderType）" json:"type"`        // 类型：1 限价 2 市价（consts.OrderType）
 	Price        decimal.Decimal `gorm:"column:price;not null;comment:价格，市价单为 0" json:"price"`                           // 价格，市价单为 0

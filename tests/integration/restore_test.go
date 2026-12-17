@@ -16,9 +16,11 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/metadata"
 	"hybrid-ex/common/consts"
 	"hybrid-ex/common/dao"
 	"hybrid-ex/common/lua"
+	"hybrid-ex/service/trade-svr/tradesvrclient"
 )
 
 // 阶段间共享的固定标识（不带 runID，跨阶段/跨重启可复用）
@@ -26,7 +28,8 @@ const (
 	restoreAlice   = "TEST_WALLET_RESTORE_ALICE"
 	restoreBob     = "TEST_WALLET_RESTORE_BOB"
 	restoreSellKey = "TEST:restore:sell_order_id"
-	restorePrice   = "60000"
+	// restorePrice 由 Phase1 运行时动态取盘口夹缝价（固定 60000 会与 seed 盘口价位
+	// 撞车，成交对被 seed 挂单干扰）；Phase2 断言从 trade 行反读，不再依赖常量
 )
 
 func TestSnapshotRestorePhase1_MakeRestingOrder(t *testing.T) {
@@ -40,18 +43,23 @@ func TestSnapshotRestorePhase1_MakeRestingOrder(t *testing.T) {
 	runID := strconv.FormatInt(time.Now().UnixNano(), 10)
 	sellOrderId := testOrderPrefix + "RESTORE_SELL_" + runID
 
-	deposit(t, ctx, rdb, restoreAlice, "BTC", mustDecimal("10"), "P1_"+runID)
-	// 挂单价 60000 远离当前盘口（簿中无对手）→ 不成交，留在订单簿等待快照
+	deposit(t, ctx, rdb, restoreAlice, "TOKENA", mustDecimal("10"), "P1_"+runID)
+	// 挂单价取盘口夹缝中点（高于买盘/低于卖盘）→ 不与现存挂单成交，留在订单簿等待快照；
+	// 价格同时写入 redis 供 Phase2 断言（跨重启传递）
+	restorePrice := uniquePrice(t, rdb)
 	createOrder(t, ctx, cli, restoreAlice, sellOrderId, "sell", restorePrice, "2", uint64(time.Now().UnixNano()))
 
-	// 等快照记录该挂单：asks 里出现 60000 档位
-	waitFor(t, 20*time.Second, "snapshot with resting ask 60000", func() (bool, error) {
+	// 等快照记录该挂单：asks 里出现该价格档位
+	waitFor(t, 20*time.Second, "snapshot with resting ask "+restorePrice, func() (bool, error) {
 		raw, err := rdb.LindexCtx(ctx, fmt.Sprintf(consts.RedisKeyOrderBookSnapshot, testMarket), 0)
 		if err != nil {
 			return false, nil // 快照可能还没产生，继续等
 		}
 		return strings.Contains(raw, restorePrice), nil
 	})
+	if _, err := rdb.DoCtx(ctx, "set", "TEST:restore:price", restorePrice); err != nil {
+		t.Fatalf("save restore price: %v", err)
+	}
 
 	// 订单号写给阶段2（通过 redis 传递，跨进程/重启不丢）
 	if _, err := rdb.DoCtx(ctx, "set", restoreSellKey, sellOrderId); err != nil {
@@ -82,9 +90,23 @@ func TestSnapshotRestorePhase2_TradeAfterRestart(t *testing.T) {
 
 	runID := strconv.FormatInt(time.Now().UnixNano(), 10)
 	buyOrderId := testOrderPrefix + "RESTORE_BUY_" + runID
-	deposit(t, ctx, rdb, restoreBob, "USDC", mustDecimal("200000"), "P2_"+runID)
-	// 买 1 @ 60000：应与恢复回来的挂单成交（taker 吃 1，maker 剩 1）
-	createOrder(t, ctx, cli, restoreBob, buyOrderId, "buy", restorePrice, "1", uint64(time.Now().UnixNano()))
+	// 挂单价从 redis 读（Phase1 写入，跨重启传递）
+	PriceRaw, err := rdb.DoCtx(ctx, "get", "TEST:restore:price")
+	if err != nil {
+		t.Fatalf("read restore price: %v", err)
+	}
+	restorePriceStr, _ := PriceRaw.(string)
+	if restorePriceStr == "" {
+		t.Fatalf("restore price not found, run phase1 first")
+	}
+	deposit(t, ctx, rdb, restoreBob, "TOKENB", mustDecimal("200000"), "P2_"+runID)
+	// 买 1 @ 挂单价：应与恢复回来的挂单成交（taker 吃 1，maker 剩 1）
+	defer func() {
+		// 残单清理：Phase1 挂 2 个只成交 1 个，剩余 1 个挂在簿上会污染后续 seed 的盘口
+		mctx := metadata.NewOutgoingContext(ctx, metadata.Pairs("wallet", restoreAlice))
+		_, _ = cli.CancelOrder(mctx, &tradesvrclient.CancelOrderRequest{OrderId: sellOrderId})
+	}()
+	createOrder(t, ctx, cli, restoreBob, buyOrderId, "buy", restorePriceStr, "1", uint64(time.Now().UnixNano()))
 
 	// 断言成交产生，且 maker 正是阶段1 那笔（重启前挂的、从快照恢复回来的挂单）
 	var trade *dao.Trade
@@ -104,7 +126,7 @@ func TestSnapshotRestorePhase2_TradeAfterRestart(t *testing.T) {
 		return row.ClearStatus == int16(consts.TradeClearStatusCleared), nil
 	})
 
-	if trade.Price.String() != restorePrice || trade.Amount.String() != "1" {
+	if trade.Price.String() != restorePriceStr || trade.Amount.String() != "1" {
 		t.Fatalf("unexpected trade fields, price: %s, amount: %s", trade.Price.String(), trade.Amount.String())
 	}
 	t.Logf("snapshot restore verified, tradeId: %v, maker(restored): %s", trade.TradeID, trade.MakerOrderID)

@@ -1,7 +1,20 @@
 # chain-svr 链上交互服务配置（纯后台任务，无 rpc server）
 # 端口规划预留：api-svr 8081 / trade-svr 8082 / match-svr 8083 / chain-svr 8084
 # chain-svr 目前无监听端口，后续若加 rpc server 使用 8084
+Redis:
+  Host: 127.0.0.1:6379
+  Type: node
 DB:
   DataSource: host=127.0.0.1 port=5432 user=postgres dbname=hybrid_ex sslmode=disable TimeZone=Asia/Shanghai
 Chain:
   ScanInterval: 10s
+  # 区块扫描：与 Vault contract 交互的事件（充值/强制提现）
+  RpcUrl: http://127.0.0.1:8545
+  VaultAddress: "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512"
+  StartBlock: 0
+  BlockScanInterval: 3s
+  MaxScanBlocks: 200
+  # token 列表来自链上 addToken 事件（scanner 解析入库 token_tab），无需在此配置
+Kafka:
+  Brokers:
+    - 127.0.0.1:9092

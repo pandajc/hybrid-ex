@@ -48,6 +48,11 @@ type TradeDAO interface {
 	Insert(ctx context.Context, data *Trade) error
 	// FindByTakerMaker 按订单对查询成交（去重命中后取已有行续作）
 	FindByTakerMaker(ctx context.Context, takerOrderId, makerOrderId string) (*Trade, error)
+	// FindByTradeID 按成交 ID 查询（seed 等按 taker 维度断言的场景配合 raw 查询取 ID 用）
+	FindByTradeID(ctx context.Context, tradeId int64) (*Trade, error)
+	// FindFirstByTaker 按 taker 订单查询最早一笔成交（市价单吃多档产生多笔成交，
+	// maker 不确定时按 taker 维度断言）
+	FindFirstByTaker(ctx context.Context, takerOrderId string) (*Trade, error)
 	// MarkCleared 成交清算总状态置为清算完成（条件更新，幂等）
 	MarkCleared(ctx context.Context, tradeId int64) error
 	// MarkClearFailed 成交清算总状态置为「清算失败待人工」（仅从清算中流转），
@@ -88,6 +93,20 @@ func (d *tradeDAO) FindByTakerMaker(ctx context.Context, takerOrderId, makerOrde
 			d.q.TradeTab.TakerOrderID.Eq(takerOrderId),
 			d.q.TradeTab.MakerOrderID.Eq(makerOrderId),
 		).
+		First()
+}
+
+// FindFirstByTaker 按 taker 订单查询最早一笔成交
+func (d *tradeDAO) FindFirstByTaker(ctx context.Context, takerOrderId string) (*Trade, error) {
+	return d.q.TradeTab.WithContext(ctx).
+		Where(d.q.TradeTab.TakerOrderID.Eq(takerOrderId)).
+		Order(d.q.TradeTab.CreatedAt).
+		First()
+}
+
+func (d *tradeDAO) FindByTradeID(ctx context.Context, tradeId int64) (*Trade, error) {
+	return d.q.TradeTab.WithContext(ctx).
+		Where(d.q.TradeTab.TradeID.Eq(tradeId)).
 		First()
 }
 

@@ -21,6 +21,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	TradeSvr_Ping_FullMethodName                 = "/trade_svr.Trade_svr/Ping"
 	TradeSvr_CreateOrder_FullMethodName          = "/trade_svr.Trade_svr/CreateOrder"
+	TradeSvr_CancelOrder_FullMethodName          = "/trade_svr.Trade_svr/CancelOrder"
 	TradeSvr_GetRecentTrades_FullMethodName      = "/trade_svr.Trade_svr/GetRecentTrades"
 	TradeSvr_GetRecentSettlements_FullMethodName = "/trade_svr.Trade_svr/GetRecentSettlements"
 )
@@ -31,6 +32,7 @@ const (
 type TradeSvrClient interface {
 	Ping(ctx context.Context, in *Request, opts ...grpc.CallOption) (*Response, error)
 	CreateOrder(ctx context.Context, in *CreateOrderRequest, opts ...grpc.CallOption) (*CreateOrderResponse, error)
+	CancelOrder(ctx context.Context, in *CancelOrderRequest, opts ...grpc.CallOption) (*CancelOrderResponse, error)
 	// GetRecentTrades 最近成交流水（trade_tab 按 trade_time 降序）
 	GetRecentTrades(ctx context.Context, in *RecentTradesReq, opts ...grpc.CallOption) (*RecentTradesResp, error)
 	// GetRecentSettlements 最近链上结算（上链未实现，当前由 trade-svr 生成 mock）
@@ -65,6 +67,16 @@ func (c *tradeSvrClient) CreateOrder(ctx context.Context, in *CreateOrderRequest
 	return out, nil
 }
 
+func (c *tradeSvrClient) CancelOrder(ctx context.Context, in *CancelOrderRequest, opts ...grpc.CallOption) (*CancelOrderResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CancelOrderResponse)
+	err := c.cc.Invoke(ctx, TradeSvr_CancelOrder_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *tradeSvrClient) GetRecentTrades(ctx context.Context, in *RecentTradesReq, opts ...grpc.CallOption) (*RecentTradesResp, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(RecentTradesResp)
@@ -91,6 +103,7 @@ func (c *tradeSvrClient) GetRecentSettlements(ctx context.Context, in *RecentSet
 type TradeSvrServer interface {
 	Ping(context.Context, *Request) (*Response, error)
 	CreateOrder(context.Context, *CreateOrderRequest) (*CreateOrderResponse, error)
+	CancelOrder(context.Context, *CancelOrderRequest) (*CancelOrderResponse, error)
 	// GetRecentTrades 最近成交流水（trade_tab 按 trade_time 降序）
 	GetRecentTrades(context.Context, *RecentTradesReq) (*RecentTradesResp, error)
 	// GetRecentSettlements 最近链上结算（上链未实现，当前由 trade-svr 生成 mock）
@@ -110,6 +123,9 @@ func (UnimplementedTradeSvrServer) Ping(context.Context, *Request) (*Response, e
 }
 func (UnimplementedTradeSvrServer) CreateOrder(context.Context, *CreateOrderRequest) (*CreateOrderResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateOrder not implemented")
+}
+func (UnimplementedTradeSvrServer) CancelOrder(context.Context, *CancelOrderRequest) (*CancelOrderResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CancelOrder not implemented")
 }
 func (UnimplementedTradeSvrServer) GetRecentTrades(context.Context, *RecentTradesReq) (*RecentTradesResp, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetRecentTrades not implemented")
@@ -174,6 +190,24 @@ func _TradeSvr_CreateOrder_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _TradeSvr_CancelOrder_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CancelOrderRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeSvrServer).CancelOrder(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TradeSvr_CancelOrder_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeSvrServer).CancelOrder(ctx, req.(*CancelOrderRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _TradeSvr_GetRecentTrades_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(RecentTradesReq)
 	if err := dec(in); err != nil {
@@ -224,6 +258,10 @@ var TradeSvr_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CreateOrder",
 			Handler:    _TradeSvr_CreateOrder_Handler,
+		},
+		{
+			MethodName: "CancelOrder",
+			Handler:    _TradeSvr_CancelOrder_Handler,
 		},
 		{
 			MethodName: "GetRecentTrades",

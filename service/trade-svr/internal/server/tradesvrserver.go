@@ -32,6 +32,11 @@ func (s *TradeSvrServer) Ping(ctx context.Context, in *trade_svr.Request) (*trad
 	return l.Ping(in)
 }
 
+func (s *TradeSvrServer) CancelOrder(ctx context.Context, in *trade_svr.CancelOrderRequest) (*trade_svr.CancelOrderResponse, error) {
+	l := logic.NewCancelOrderLogic(ctx, s.svcCtx)
+	return l.CancelOrder(in)
+}
+
 func (s *TradeSvrServer) CreateOrder(ctx context.Context, in *trade_svr.CreateOrderRequest) (*trade_svr.CreateOrderResponse, error) {
 	l := logic.NewCreateOrderLogic(ctx, s.svcCtx)
 	return l.CreateOrder(in)

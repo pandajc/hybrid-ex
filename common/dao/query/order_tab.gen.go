@@ -53,7 +53,7 @@ type orderTab struct {
 	ALL          field.Asterisk
 	OrderID      field.String // 订单号
 	Wallet       field.String // 钱包地址
-	Market       field.String // 交易对，如 BTC-USDC
+	Market       field.String // 交易对，如 TOKENA-TOKENB
 	Side         field.Int16  // 方向：1 买 2 卖（consts.OrderSide）
 	Type         field.Int16  // 类型：1 限价 2 市价（consts.OrderType）
 	Price        field.Field  // 价格，市价单为 0

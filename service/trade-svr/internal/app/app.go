@@ -26,16 +26,27 @@ type App struct {
 	tradeConsumer *logic.TradeConsumer
 	// compensator 清算补偿扫描器
 	compensator *logic.ClearCompensator
+	// flowConsumer 链上充值流水消费者（balance_flow → 流水表 + Redis 入账）
+	flowConsumer *logic.BalanceFlowConsumer
+	// fwConsumer 强制提现申请消费者（force_withdraw → 冻结用户 + 撤单）
+	fwConsumer *logic.ForceWithdrawConsumer
+	// cancelResultConsumer 撮合取消结果消费者（order_cancel_result → 解冻 + 状态回写）
+	cancelResultConsumer *logic.OrderCancelResultConsumer
 }
 
 func NewApp(config *config.Config, server *server.TradeSvrServer, relay *logic.OutboxRelay,
-	tradeConsumer *logic.TradeConsumer, compensator *logic.ClearCompensator) *App {
+	tradeConsumer *logic.TradeConsumer, compensator *logic.ClearCompensator,
+	flowConsumer *logic.BalanceFlowConsumer, fwConsumer *logic.ForceWithdrawConsumer,
+	cancelResultConsumer *logic.OrderCancelResultConsumer) *App {
 	return &App{
-		config:        config,
-		server:        server,
-		relay:         relay,
-		tradeConsumer: tradeConsumer,
-		compensator:   compensator,
+		config:               config,
+		server:               server,
+		relay:                relay,
+		tradeConsumer:        tradeConsumer,
+		compensator:          compensator,
+		flowConsumer:         flowConsumer,
+		fwConsumer:           fwConsumer,
+		cancelResultConsumer: cancelResultConsumer,
 	}
 }
 
@@ -47,6 +58,12 @@ func (a *App) Run(ctx context.Context) error {
 	a.tradeConsumer.Start(ctx)
 	// 清算补偿：周期扫描未完成清算的成交续作
 	a.compensator.Start(ctx)
+	// 充值流水消费：链上充值 → 流水表 + Redis 入账
+	a.flowConsumer.Start(ctx)
+	// 强制提现申请消费：冻结用户 + 撤销全部未终态订单
+	a.fwConsumer.Start(ctx)
+	// 取消结果消费：撮合确认取消 → 解冻冻结余量 + Redis/DB 状态回写
+	a.cancelResultConsumer.Start(ctx)
 
 	s := zrpc.MustNewServer(a.config.RpcServerConf, func(grpcServer *grpc.Server) {
 		trade_svr.RegisterTradeSvrServer(grpcServer, a.server)

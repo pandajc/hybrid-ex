@@ -26,8 +26,9 @@ contract Vault is Ownable, ReentrancyGuard {
     error NotReachAllowForceWithdrawTime();
     error DuplicatedForceWithdrawApply();
     error NotSupportedToken();
-    error InsufficientBalance();
+    error InsufficientBalance(address token, uint256 amount, uint256 balance);
 
+    event AddTokenEvent(address indexed token);
     event ApplyForceWithdrawEvent(address indexed user);
     event ForceWithdrawEvent(address indexed user);
     event DepositEvent(address indexed user, address indexed token, uint256 amount);
@@ -107,6 +108,18 @@ contract Vault is Ownable, ReentrancyGuard {
             IERC20(token).safeTransfer(to, amount);
         }
     }
+
+    function settleTransfer(address token, address from, address to,uint256 amount ) public nonReentrant onlyOwner {
+        // 转入base quote
+        if (balances[from][token] < amount) {
+            revert InsufficientBalance(token, amount, balances[from][token]);
+        }
+        SafeERC20.safeTransferFrom(IERC20(token), from, address(this), amount);
+        balances[from][token] -= amount;
+        balances[to][token] += amount;
+        
+    }
+
     function getAllTokens() external view returns (address[] memory) {
         return supportTokens.values();
     }
@@ -114,16 +127,21 @@ contract Vault is Ownable, ReentrancyGuard {
     function tokenCount() external view returns (uint256) {
         return supportTokens.length();
     }
+
+    function getTokenBalance(address user, address token) external view returns (uint256) {
+        return balances[user][token];
+    }
     
     // ====== only admin ========
-    function addToken(address token) onlyOwner validToken(token) external  {
+    function addToken(address token) onlyOwner external {
         supportTokens.add(token);
+        emit AddTokenEvent(token);
     }
 
     function withdrawByAdmin(address user, address token, uint256 amount) external  
     nonReentrant onlyOwner validToken(token) validAmount(amount) {
         if(balances[user][token] < amount) {
-            revert InsufficientBalance();
+            revert InsufficientBalance(token, amount, balances[user][token]);
         }
         balances[user][token] -= amount;
         _transferToken(user, token, amount);

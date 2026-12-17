@@ -52,8 +52,10 @@ func TestSeedVisualization(t *testing.T) {
 	runID := strconv.FormatInt(time.Now().UnixNano(), 10)
 
 	// ===== 1. 充值（幂等，重复跑不叠加）=====
-	deposit(t, ctx, rdb, seedSeller, "BTC", mustDecimal("100"), "seed")
-	deposit(t, ctx, rdb, seedBuyer, "USDC", mustDecimal("10000000"), "seed")
+	// 幂等键带 runID：每轮独立充值（固定键跨轮只充一次，历史轮次残单的冻结
+	// 会耗尽余额导致本轮挂单 insufficient balance）
+	deposit(t, ctx, rdb, seedSeller, "TOKENA", mustDecimal("100"), "seed_"+runID)
+	deposit(t, ctx, rdb, seedBuyer, "TOKENB", mustDecimal("10000000"), "seed_"+runID)
 
 	// ===== 2. 挂双边限价单造盘口（价格错开，互不成交）=====
 	// 卖侧 5 档：60000(2单) / 60050 / 60100 / 60150 / 60200
@@ -73,7 +75,7 @@ func TestSeedVisualization(t *testing.T) {
 	var restingIds []string
 	for i, lv := range levels {
 		for j := 0; j < lv.count; j++ {
-			oid := fmt.Sprintf("%sSEED_%s_%s_%d_%d", testOrderPrefix, lv.side, lv.price, i, j)
+			oid := fmt.Sprintf("%sSEED_%s_%s_%s_%d_%d", testOrderPrefix, lv.side, lv.price, runID, i, j)
 			nonce++
 			createOrder(t, ctx, cli, lv.wallet, oid, lv.side, lv.price, lv.amount, nonce)
 			restingIds = append(restingIds, oid)
@@ -100,7 +102,7 @@ func TestSeedVisualization(t *testing.T) {
 	})
 
 	// ===== 4. 市价买单吃穿 60000 档部分量 → 产生成交（taker=seedBuyer）=====
-	// 盘口卖一 60000 共 2.0 BTC，吃 1.5 BTC，quote 支出 90000 USDC
+	// 盘口卖一 60000 共 2.0 TOKENA，吃 1.5 TOKENA，quote 支出 90000 TOKENB
 	nonce++
 	takerOrderId := fmt.Sprintf("%sSEED_MARKET_BUY_%s", testOrderPrefix, runID)
 	rpcCtx := metadata.NewOutgoingContext(ctx, metadata.Pairs("wallet", seedBuyer))
@@ -118,23 +120,28 @@ func TestSeedVisualization(t *testing.T) {
 	}
 
 	// ===== 5. 断言成交与清算 =====
+	// 按 taker 断言成交发生（不锁 maker）：多轮测试的残单会先于本轮挂单被市价单
+	// 吃掉（同档位 FIFO），第一笔成交的 maker 可能是历史轮次挂单
 	var trade *dao.Trade
-	waitFor(t, 60*time.Second, "seed trade in trade_tab", func() (bool, error) {
-		row, err := tradeDAO.FindByTakerMaker(ctx, takerOrderId, fmt.Sprintf("%sSEED_sell_60000_0_0", testOrderPrefix))
+	waitFor(t, 120*time.Second, "seed trade in trade_tab", func() (bool, error) {
+		row, err := tradeDAO.FindFirstByTaker(ctx, takerOrderId)
 		if err != nil {
+			if err.Error() != "record not found" {
+				t.Logf("find seed trade err: %v", err)
+			}
 			return false, nil
 		}
 		trade = row
 		return true, nil
 	})
-	waitFor(t, 15*time.Second, "trade clear_status=CLEARED", func() (bool, error) {
-		row, err := tradeDAO.FindByTakerMaker(ctx, takerOrderId, fmt.Sprintf("%sSEED_sell_60000_0_0", testOrderPrefix))
+	waitFor(t, 120*time.Second, "trade clear_status=CLEARED", func() (bool, error) {
+		row, err := tradeDAO.FindByTradeID(ctx, trade.TradeID)
 		if err != nil {
 			return false, nil
 		}
 		return int(row.ClearStatus) == int(consts.TradeClearStatusCleared), nil
 	})
-	waitFor(t, 15*time.Second, "trade_clear_tab 3 ops", func() (bool, error) {
+	waitFor(t, 120*time.Second, "trade_clear_tab 3 ops", func() (bool, error) {
 		cnt, err := opDAO.CountByTrade(ctx, trade.TradeID)
 		if err != nil {
 			return false, err

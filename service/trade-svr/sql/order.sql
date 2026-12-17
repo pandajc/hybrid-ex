@@ -28,7 +28,7 @@ CREATE INDEX IF NOT EXISTS idx_order_tab_market_created ON order_tab (market, cr
 COMMENT ON TABLE order_tab IS '订单表';
 COMMENT ON COLUMN order_tab.order_id IS '订单号';
 COMMENT ON COLUMN order_tab.wallet IS '钱包地址';
-COMMENT ON COLUMN order_tab.market IS '交易对，如 BTC-USDC';
+COMMENT ON COLUMN order_tab.market IS '交易对，如 TOKENA-TOKENB';
 COMMENT ON COLUMN order_tab.side IS '方向：1 买 2 卖（consts.OrderSide）';
 COMMENT ON COLUMN order_tab.type IS '类型：1 限价 2 市价（consts.OrderType）';
 COMMENT ON COLUMN order_tab.price IS '价格，市价单为 0';

@@ -20,6 +20,9 @@ type MatchConsumer struct {
 	svcCtx            *svc.ServiceContext
 	ConsumerMetas     map[string]*ConsumerMeta
 	SnapshotProcessor *SnapshotProcessor
+	// cancelResultProducer 取消结果生产者：撮合成功删除订单后发 order_cancel_result
+	//（trade-svr 消费解冻 + 更新 Redis/DB 订单状态）
+	cancelResultProducer mq.IProducer
 	// topic -> partion -> offset
 	offsets         map[string]map[int]string
 	matchEnginePool *MatchEnginePool
@@ -61,13 +64,16 @@ func NewMatchConsumer(ctx context.Context,
 		}
 	}
 	offsets = checkAndFillOffsetsMap(topics, markets, offsets)
-	metas := initConsumerMetas(ctx, svcCtx, offsets)
+	cancelResultProducer := mq.NewKafkaProducer(svcCtx.Config.Kafka.Brokers,
+		consts.TopicOrderCancelResult, &mq.MarketKeyBalancer{})
+	metas := initConsumerMetas(ctx, svcCtx, offsets, cancelResultProducer)
 	return &MatchConsumer{
-		svcCtx:            svcCtx,
-		ConsumerMetas:     metas,
-		SnapshotProcessor: snapshotProcessor,
-		offsets:           offsets,
-		matchEnginePool:   matchEnginePool,
+		svcCtx:               svcCtx,
+		ConsumerMetas:        metas,
+		SnapshotProcessor:    snapshotProcessor,
+		offsets:              offsets,
+		matchEnginePool:      matchEnginePool,
+		cancelResultProducer: cancelResultProducer,
 	}
 }
 
@@ -93,7 +99,27 @@ func checkAndFillOffsetsMap(topics []string, markets []string, offsets map[strin
 	return offsets
 }
 
-func initConsumerMetas(ctx context.Context, svcCtx *svc.ServiceContext, offsets map[string]map[int]string) map[string]*ConsumerMeta {
+// matchOrder 订单到达撮合：先检查是否命中待取消登记（取消消息先于订单消息被处理
+// 的乱序窗口内已登记）——命中则订单不入簿直接取消并发取消结果；否则正常撮合
+func matchOrder(ctx context.Context, matchEngine *MatchEngine, order *Order,
+	cancelResultProducer mq.IProducer) error {
+	if matchEngine.ConsumePendingCancel(order.OrderID) {
+		value, err := json.Marshal(mq.CancelResultMessage{
+			OrderId: order.OrderID,
+			Wallet:  order.Wallet,
+			Market:  order.Market,
+		})
+		if err != nil {
+			return err
+		}
+		logc.Infof(ctx, "order canceled on arrival, orderId: %v", order.OrderID)
+		return cancelResultProducer.SendMessage(ctx, order.Wallet, value)
+	}
+	return matchEngine.Match(ctx, order)
+}
+
+func initConsumerMetas(ctx context.Context, svcCtx *svc.ServiceContext,
+	offsets map[string]map[int]string, cancelResultProducer mq.IProducer) map[string]*ConsumerMeta {
 	groupName := ConsumerGroup
 	consumerMetas := make(map[string]*ConsumerMeta)
 
@@ -102,14 +128,27 @@ func initConsumerMetas(ctx context.Context, svcCtx *svc.ServiceContext, offsets 
 		processFunc func(ctx context.Context, matchEngine *MatchEngine, order *Order) error
 	}{
 		{consts.TopicOrderCancel, func(ctx context.Context, matchEngine *MatchEngine, order *Order) error {
-			matchEngine.CancelOrder(order.OrderID)
-			return nil
+			ok := matchEngine.CancelOrder(order.OrderID)
+			if !ok {
+				// 订单不存在（已完全成交 / 消息乱序）：不发取消结果（不误触解冻）
+				logc.Infof(ctx, "cancel order not found in book, skip result, orderId: %v", order.OrderID)
+				return nil
+			}
+			value, err := json.Marshal(mq.CancelResultMessage{
+				OrderId: order.OrderID,
+				Wallet:  order.Wallet,
+				Market:  order.Market,
+			})
+			if err != nil {
+				return err
+			}
+			return cancelResultProducer.SendMessage(ctx, order.Wallet, value)
 		}},
 		{consts.TopicOrderMarket, func(ctx context.Context, matchEngine *MatchEngine, order *Order) error {
-			return matchEngine.Match(ctx, order)
+			return matchOrder(ctx, matchEngine, order, cancelResultProducer)
 		}},
 		{consts.TopicOrderLimit, func(ctx context.Context, matchEngine *MatchEngine, order *Order) error {
-			return matchEngine.Match(ctx, order)
+			return matchOrder(ctx, matchEngine, order, cancelResultProducer)
 		}},
 	}
 

@@ -243,8 +243,8 @@ func TestClearTrade(t *testing.T) {
 	ts := time.Now().UnixNano()
 	user := fmt.Sprintf("ct%d", ts)
 	// 生产同款 key 格式：同一用户的 hash tag 一致，Cluster 下多 key 同 slot
-	soldKey := fmt.Sprintf(consts.RedisKeyBalance, user, "BTC")
-	boughtKey := fmt.Sprintf(consts.RedisKeyBalance, user, "USDT")
+	soldKey := fmt.Sprintf(consts.RedisKeyBalance, user, "TOKENA")
+	boughtKey := fmt.Sprintf(consts.RedisKeyBalance, user, "TOKENC")
 	freezeKey := fmt.Sprintf(consts.RedisKeyOrder, user, "order1")
 	t.Cleanup(func() { _, _ = rdb.DoCtx(ctx, "del", soldKey, boughtKey, freezeKey) })
 
@@ -370,7 +370,7 @@ func TestCreateOrder(t *testing.T) {
 	}
 
 	user := fmt.Sprintf("co%d", time.Now().UnixNano())
-	balKey := fmt.Sprintf(consts.RedisKeyBalance, user, "BTC")
+	balKey := fmt.Sprintf(consts.RedisKeyBalance, user, "TOKENA")
 	freezeKey := fmt.Sprintf("ex:order:{%s}:ord1:freeze", user)
 	nonceKey := fmt.Sprintf("ex:order:{%s}:ord1:nonce", user)
 	outboxKey := fmt.Sprintf(consts.RedisKeyOrder, user, "ord1")
@@ -389,7 +389,7 @@ func TestCreateOrder(t *testing.T) {
 
 	err := CreateOrder(ctx, rdb, balKey, freezeKey, nonceKey, outboxKey, outboxPendingKey,
 		userPendingKey, globalPendingKey, userOpenOrdersKey, CreateOrderParams{
-			Wallet: "0xabc", Token: "BTC", Amount: decimal.NewFromFloat(4),
+			Wallet: "0xabc", Token: "TOKENA", Amount: decimal.NewFromFloat(4),
 			OrderID: "ord1", FromSettled: true,
 			OrderJSON: `{"id":"ord1","price":"100","qty":"4"}`, ShardID: "0",
 			NonceTTL: time.Minute,
@@ -440,7 +440,7 @@ func TestCreateOrder(t *testing.T) {
 	// 防重放：同一订单（同一 nonce key）重复提交返回成功但不重复冻结
 	err = CreateOrder(ctx, rdb, balKey, freezeKey, nonceKey, outboxKey, outboxPendingKey,
 		userPendingKey, globalPendingKey, userOpenOrdersKey, CreateOrderParams{
-			Wallet: "0xabc", Token: "BTC", Amount: decimal.NewFromFloat(4),
+			Wallet: "0xabc", Token: "TOKENA", Amount: decimal.NewFromFloat(4),
 			OrderID: "ord1", FromSettled: true,
 			OrderJSON: `{"id":"ord1"}`, ShardID: "0",
 			NonceTTL: time.Minute,
@@ -459,7 +459,7 @@ func TestCreateOrder(t *testing.T) {
 	t.Cleanup(func() { _, _ = rdb.DoCtx(ctx, "del", freezeKey2, nonceKey2, outboxKey2) })
 	if err := CreateOrder(ctx, rdb, balKey, freezeKey2, nonceKey2, outboxKey2, outboxPendingKey,
 		userPendingKey, globalPendingKey, userOpenOrdersKey, CreateOrderParams{
-			Wallet: "0xabc", Token: "BTC", Amount: decimal.NewFromFloat(6),
+			Wallet: "0xabc", Token: "TOKENA", Amount: decimal.NewFromFloat(6),
 			OrderID: "ord2", FromSettled: true,
 			OrderJSON: `{"id":"ord2"}`, ShardID: "0",
 			NonceTTL: time.Minute,
@@ -476,7 +476,7 @@ func TestCreateOrder(t *testing.T) {
 	outboxKey3 := fmt.Sprintf(consts.RedisKeyOrder, user, "ord3")
 	err = CreateOrder(ctx, rdb, balKey, freezeKey3, nonceKey3, outboxKey3, outboxPendingKey,
 		userPendingKey, globalPendingKey, userOpenOrdersKey, CreateOrderParams{
-			Wallet: "0xabc", Token: "BTC", Amount: decimal.NewFromFloat(100),
+			Wallet: "0xabc", Token: "TOKENA", Amount: decimal.NewFromFloat(100),
 			OrderID: "ord3", FromSettled: true,
 			OrderJSON: `{"id":"ord3"}`, ShardID: "0",
 			NonceTTL: time.Minute,
