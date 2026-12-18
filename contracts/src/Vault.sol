@@ -18,6 +18,7 @@ contract Vault is Ownable, ReentrancyGuard {
     mapping(address => mapping(address => uint256))  balances;
     mapping(address => uint256) lastApplyForceWithdrawTime;
     mapping(address => bool) applyForceWithdrawUser;
+    address public settleContractAddr;
     
     EnumerableSet.AddressSet supportTokens;
 
@@ -33,15 +34,29 @@ contract Vault is Ownable, ReentrancyGuard {
     event ForceWithdrawEvent(address indexed user);
     event DepositEvent(address indexed user, address indexed token, uint256 amount);
     event WithdrawByAdminEvent(address indexed user, address indexed token, uint256 amount);
-
-    modifier validToken(address token) {
+    event SettleTransferEvent(address indexed from, address indexed to, address indexed token,
+        uint256 amount, bytes32 settleId, bytes32 tradeId);
+    event SettleContractAddrUpdateEvent(address indexed newAddr, address indexed oldAddr);
+    
+    modifier supportToken(address token) {
         if (!EnumerableSet.contains(supportTokens, token)) {
             revert NotSupportedToken();
         }
         _;
     }
+
     modifier validAmount(uint256 amount)  {
         require(amount > 0, "invalid amount");
+        _;
+    }
+
+    modifier validAddress(address addr) {
+        require(addr != address(0), "invalid address");
+        _;
+    }
+
+    modifier onlySettleContract(address caller) {
+        require(caller == settleContractAddr, "invalid caller");
         _;
     }
 
@@ -52,9 +67,9 @@ contract Vault is Ownable, ReentrancyGuard {
     receive() external payable {}
     fallback() external payable {} 
 
-    function deposit(address token, uint256 amount ) 
-    nonReentrant validToken(token) validAmount(amount) external payable {
-        if (_isETHToken(token)) {
+    function deposit(address token, uint256 amount) 
+        nonReentrant supportToken(token) validAmount(amount) external payable {
+        if (_isNativeToken(token)) {
             require(msg.value == amount, "invalid value");
         } else {
             require(msg.value == 0, "value must be zero");
@@ -94,12 +109,12 @@ contract Vault is Ownable, ReentrancyGuard {
         emit ForceWithdrawEvent(msg.sender);
     }
 
-    function _isETHToken(address token) internal pure returns (bool)  {
+    function _isNativeToken(address token) internal pure returns (bool)  {
         return token == ETH_TOKEN_ADDR;
     }
 
     function _transferToken(address to, address token, uint256 amount) internal {
-        if (_isETHToken(token)) {
+        if (_isNativeToken(token)) {
             (bool ok, ) = payable(to).call{value: amount}("");
             if(!ok) {
                 revert TransferETHError();
@@ -109,15 +124,16 @@ contract Vault is Ownable, ReentrancyGuard {
         }
     }
 
-    function settleTransfer(address token, address from, address to,uint256 amount ) public nonReentrant onlyOwner {
+    function settleTransfer(address token, address from, address to, uint256 amount, 
+        bytes32 settleId, bytes32 tradeId) 
+        public nonReentrant onlySettleContract(msg.sender) {
         // 转入base quote
         if (balances[from][token] < amount) {
             revert InsufficientBalance(token, amount, balances[from][token]);
         }
-        SafeERC20.safeTransferFrom(IERC20(token), from, address(this), amount);
         balances[from][token] -= amount;
         balances[to][token] += amount;
-        
+        emit SettleTransferEvent(from, to, token, amount, settleId, tradeId);
     }
 
     function getAllTokens() external view returns (address[] memory) {
@@ -139,13 +155,19 @@ contract Vault is Ownable, ReentrancyGuard {
     }
 
     function withdrawByAdmin(address user, address token, uint256 amount) external  
-    nonReentrant onlyOwner validToken(token) validAmount(amount) {
+        nonReentrant onlyOwner supportToken(token) validAmount(amount) {
         if(balances[user][token] < amount) {
             revert InsufficientBalance(token, amount, balances[user][token]);
         }
         balances[user][token] -= amount;
         _transferToken(user, token, amount);
         emit WithdrawByAdminEvent(user, token, amount);
+    }
+
+    function updateSettleContractAddr(address newAddr) external onlyOwner validAddress(newAddr) {
+        address oldAddr = settleContractAddr;
+        settleContractAddr = newAddr;
+        emit SettleContractAddrUpdateEvent(newAddr, oldAddr);
     }
 
 }
