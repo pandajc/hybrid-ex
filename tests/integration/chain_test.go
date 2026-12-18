@@ -107,8 +107,14 @@ func mustDecimal(s string) decimal.Decimal {
 	return d
 }
 
+// hgetDecimal 读取 hash 字段的 token 金额：Redis 余额字段是 scale 10^8 整数字符串
+// （common/lua.BalanceScale），转回人读 decimal 供断言使用（期望值写人读单位）
 func hgetDecimal(m map[string]string, field string) decimal.Decimal {
-	return mustDecimal(m[field])
+	d, err := decimal.NewFromString(m[field])
+	if err != nil {
+		return decimal.Zero
+	}
+	return d.Shift(-8)
 }
 
 func balanceOf(ctx context.Context, rdb *redis.Redis, wallet, token string) map[string]string {
@@ -149,7 +155,14 @@ func TestOrderToTradeChain(t *testing.T) {
 	boughtNet := mustDecimal(price).Sub(mustDecimal(price).Mul(mustDecimal("0.001"))) // maker 收到净额（0.1% 费）
 	paidQuote := mustDecimal(price)                                                   // bob 冻结 quote 总额
 
-	// 手续费账户跨轮累积，断言差值
+	// 手续费账户清零后断言绝对值：fee 账户是跨轮累积的全局 key，历史轮次残留
+	// （含浮点时代的人读格式）会让差值断言失真；清零后本轮 credit_fee 只入账本笔
+	if _, err := rdb.DelCtx(ctx, fmt.Sprintf(consts.RedisKeyFee, "TOKENB")); err != nil {
+		t.Fatalf("del fee TOKENB: %v", err)
+	}
+	if _, err := rdb.DelCtx(ctx, fmt.Sprintf(consts.RedisKeyFee, "TOKENA")); err != nil {
+		t.Fatalf("del fee TOKENA: %v", err)
+	}
 	feeTOKENBBefore, _ := rdb.HgetCtx(ctx, fmt.Sprintf(consts.RedisKeyFee, "TOKENB"), "balance")
 	feeTOKENABefore, _ := rdb.HgetCtx(ctx, fmt.Sprintf(consts.RedisKeyFee, "TOKENA"), "balance")
 

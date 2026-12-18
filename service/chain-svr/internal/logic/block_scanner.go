@@ -355,8 +355,10 @@ func (s *BlockScanner) handleAddToken(ctx context.Context, ev *vault.VaultAddTok
 func (s *BlockScanner) handleDeposit(ctx context.Context, ev *vault.VaultDepositEvent,
 	lg *types.Log) error {
 	token, decimals := s.tokenInfo(ev.Token)
-	// 链上最小单位 → 人读单位（10^-decimals），与 Redis/流水的人读单位对齐
-	amount := decimal.NewFromBigInt(ev.Amount, -int32(decimals))
+	// 链上最小单位 → 人读单位（10^-decimals），与 Redis/流水的人读单位对齐；
+	// 截断到 8 位小数（BalanceScale）：18 位 decimals 的第三方 token 充值 dust
+	// 不入 Redis 余额（流水表按此同值记录，精确原值在链上可回查）
+	amount := decimal.NewFromBigInt(ev.Amount, -int32(decimals)).Truncate(8)
 	msg := mq.DepositMessage{
 		Wallet:      strings.ToLower(ev.User.String()),
 		Token:       token,

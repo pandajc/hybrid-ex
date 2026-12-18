@@ -29,6 +29,17 @@ const (
 	FieldPendingTotal     = "pending_total"
 )
 
+// BalanceScale 余额记账精度：余额字段统一存 scale 10^8 的非负整数字符串
+// （人读单位 1 = 字段值 100000000），由 Go 侧 decimal.Shift(8) 换算。
+// 10^8 对应 token decimals ≤8 的链上精度（自研 token decimals=8），
+// 18 位 decimals 的第三方 token 充值时 dust 截断，流水表保留精确值。
+const BalanceScale = 8
+
+// toScaled 金额 decimal → scale 10^8 整数字符串（Lua 大数运算的入参格式）
+func toScaled(d decimal.Decimal) string {
+	return d.Shift(BalanceScale).Truncate(0).String()
+}
+
 // Transfer 描述一笔字段间转账。
 // FromField 为空表示纯入账（充值）；ToField 为空表示纯出账（提现/实扣）。
 type Transfer struct {
@@ -97,7 +108,7 @@ func TransferFieldBalanceZero(ctx context.Context, rdb *zeroredis.Redis, key, id
 func transferArgs(transfers []Transfer, idemKey string, idemTTL time.Duration) []any {
 	args := make([]any, 0, len(transfers)*3+3)
 	for _, t := range transfers {
-		args = append(args, t.FromField, t.ToField, t.Amount.String())
+		args = append(args, t.FromField, t.ToField, toScaled(t.Amount))
 	}
 	return append(args, nowUnixMilli(), idemKey, idemTTL.Milliseconds())
 }
@@ -169,7 +180,7 @@ func Settle(ctx context.Context, rdb *zeroredis.Redis, key string, amount decima
 		return err
 	}
 	args := []any{"fcall", FuncSettle, 1, key,
-		amount.String(), nowUnixMilli(), idemKey, idemTTL.Milliseconds()}
+		toScaled(amount), nowUnixMilli(), idemKey, idemTTL.Milliseconds()}
 	_, err := rdb.DoCtx(ctx, args...)
 	return mapTransferResult(err)
 }
@@ -217,7 +228,7 @@ func ClearTrade(ctx context.Context, rdb *zeroredis.Redis, soldKey, boughtKey, f
 		return err
 	}
 	args := []any{"fcall", FuncClearTrade, 3, soldKey, boughtKey, freezeKey,
-		soldAmount.String(), boughtNet.String(), nowUnixMilli(), tradeKey, idemTTL.Milliseconds()}
+		toScaled(soldAmount), toScaled(boughtNet), nowUnixMilli(), tradeKey, idemTTL.Milliseconds()}
 	_, err := rdb.DoCtx(ctx, args...)
 	return mapTransferResult(err)
 }
@@ -233,7 +244,7 @@ func CreditFee(ctx context.Context, rdb *zeroredis.Redis, key string, feeAmount 
 		return err
 	}
 	args := []any{"fcall", FuncCreditFee, 1, key,
-		feeAmount.String(), nowUnixMilli(), tradeKey, idemTTL.Milliseconds()}
+		toScaled(feeAmount), nowUnixMilli(), tradeKey, idemTTL.Milliseconds()}
 	_, err := rdb.DoCtx(ctx, args...)
 	return mapTransferResult(err)
 }
@@ -273,7 +284,7 @@ func CreateOrder(ctx context.Context, rdb *zeroredis.Redis,
 		return fmt.Errorf("nonce ttl must be positive, got %v", p.NonceTTL)
 	}
 	args := []any{
-		p.Wallet, p.Token, p.Amount.String(), p.OrderID,
+		p.Wallet, p.Token, toScaled(p.Amount), p.OrderID,
 		boolArg(p.FromSettled), p.OrderJSON, p.ShardID, p.NonceTTL.Milliseconds(),
 		nowUnixMilli(),
 		p.UserPendingLimit.String(), p.GlobalPendingLimit.String(), p.MaxOpenOrders,

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"testing"
 	"time"
 
@@ -32,6 +33,16 @@ func newLocalRedis(t *testing.T) *zeroredis.Redis {
 		t.Skipf("local redis unavailable: %v", err)
 	}
 	return rdb
+}
+
+// scaled 人读十进制字符串 → scale 10^8 整数字符串（与 Lua 侧记账格式一致，
+// 断言期望值写人读单位保持可读）
+func scaled(s string) string {
+	d, err := decimal.NewFromString(s)
+	if err != nil {
+		panic("bad scaled literal " + s + ": " + err.Error())
+	}
+	return d.Shift(BalanceScale).Truncate(0).String()
 }
 
 func hgetString(t *testing.T, rdb *zeroredis.Redis, key, field string) string {
@@ -66,7 +77,7 @@ func TestDeposit(t *testing.T) {
 	if err := Deposit(ctx, rdb, key, FieldSettledAvailable, decimal.NewFromFloat(10.5), "d1", testIdemTTL); err != nil {
 		t.Fatalf("deposit replay: %v", err)
 	}
-	if got := hgetString(t, rdb, key, FieldSettledAvailable); got != "10.5" {
+	if got := hgetString(t, rdb, key, FieldSettledAvailable); got != scaled("10.5") {
 		t.Errorf("settled_available = %q, want %q", got, "10.5")
 	}
 
@@ -74,13 +85,13 @@ func TestDeposit(t *testing.T) {
 	if err := Deposit(ctx, rdb, key, FieldSettledAvailable, decimal.NewFromFloat(0.25), "d2", testIdemTTL); err != nil {
 		t.Fatalf("deposit again: %v", err)
 	}
-	if got := hgetString(t, rdb, key, FieldSettledAvailable); got != "10.75" {
+	if got := hgetString(t, rdb, key, FieldSettledAvailable); got != scaled("10.75") {
 		t.Errorf("settled_available = %q, want %q", got, "10.75")
 	}
 
 	// init 会补齐全部字段，未动过的字段为 0
 	for _, f := range []string{FieldSettledFrozen, FieldPendingAvailable, FieldPendingFrozen, FieldPendingTotal} {
-		if got := hgetString(t, rdb, key, f); got != "0" {
+		if got := hgetString(t, rdb, key, f); got != scaled("0") {
 			t.Errorf("%s = %q, want %q", f, got, "0")
 		}
 	}
@@ -119,7 +130,7 @@ func TestDebitAndSettle(t *testing.T) {
 	if err := Debit(ctx, rdb, key, FieldSettledFrozen, decimal.NewFromFloat(4), "b1", testIdemTTL); err != nil {
 		t.Fatalf("debit: %v", err)
 	}
-	if got := hgetString(t, rdb, key, FieldSettledFrozen); got != "2" {
+	if got := hgetString(t, rdb, key, FieldSettledFrozen); got != scaled("2") {
 		t.Errorf("frozen = %q, want 2", got)
 	}
 
@@ -128,7 +139,7 @@ func TestDebitAndSettle(t *testing.T) {
 	if !errors.Is(err, ErrInsufficientBalance) {
 		t.Fatalf("want ErrInsufficientBalance, got %v", err)
 	}
-	if got := hgetString(t, rdb, key, FieldSettledFrozen); got != "2" {
+	if got := hgetString(t, rdb, key, FieldSettledFrozen); got != scaled("2") {
 		t.Errorf("frozen after failed debit = %q, want 2", got)
 	}
 
@@ -136,7 +147,7 @@ func TestDebitAndSettle(t *testing.T) {
 	if err := Debit(ctx, rdb, key, FieldSettledFrozen, decimal.NewFromFloat(1), "b2", testIdemTTL); err != nil {
 		t.Fatalf("debit retry same idem: %v", err)
 	}
-	if got := hgetString(t, rdb, key, FieldSettledFrozen); got != "1" {
+	if got := hgetString(t, rdb, key, FieldSettledFrozen); got != scaled("1") {
 		t.Errorf("frozen = %q, want 1", got)
 	}
 
@@ -144,10 +155,10 @@ func TestDebitAndSettle(t *testing.T) {
 	if err := Settle(ctx, rdb, key, decimal.NewFromFloat(2), "s1", testIdemTTL); err != nil {
 		t.Fatalf("settle: %v", err)
 	}
-	if got := hgetString(t, rdb, key, FieldPendingAvailable); got != "0" {
+	if got := hgetString(t, rdb, key, FieldPendingAvailable); got != scaled("0") {
 		t.Errorf("pending = %q, want 0", got)
 	}
-	if got := hgetString(t, rdb, key, FieldSettledAvailable); got != "6" {
+	if got := hgetString(t, rdb, key, FieldSettledAvailable); got != scaled("6") {
 		t.Errorf("settled = %q, want 6", got)
 	}
 
@@ -155,7 +166,7 @@ func TestDebitAndSettle(t *testing.T) {
 	if err := Settle(ctx, rdb, key, decimal.NewFromFloat(2), "s1", testIdemTTL); err != nil {
 		t.Fatalf("settle replay: %v", err)
 	}
-	if got := hgetString(t, rdb, key, FieldSettledAvailable); got != "6" {
+	if got := hgetString(t, rdb, key, FieldSettledAvailable); got != scaled("6") {
 		t.Errorf("settled after replay = %q, want 6", got)
 	}
 }
@@ -196,10 +207,10 @@ func TestFreezeUnfreeze(t *testing.T) {
 	if err := Freeze(ctx, rdb, key, FieldSettledAvailable, decimal.NewFromFloat(6), "f1", testIdemTTL); err != nil {
 		t.Fatalf("freeze: %v", err)
 	}
-	if got := hgetString(t, rdb, key, FieldSettledAvailable); got != "4" {
+	if got := hgetString(t, rdb, key, FieldSettledAvailable); got != scaled("4") {
 		t.Errorf("available = %q, want 4", got)
 	}
-	if got := hgetString(t, rdb, key, FieldSettledFrozen); got != "6" {
+	if got := hgetString(t, rdb, key, FieldSettledFrozen); got != scaled("6") {
 		t.Errorf("frozen = %q, want 6", got)
 	}
 
@@ -207,10 +218,10 @@ func TestFreezeUnfreeze(t *testing.T) {
 	if err := Unfreeze(ctx, rdb, key, FieldSettledFrozen, decimal.NewFromFloat(2), "u1", testIdemTTL); err != nil {
 		t.Fatalf("unfreeze: %v", err)
 	}
-	if got := hgetString(t, rdb, key, FieldSettledFrozen); got != "4" {
+	if got := hgetString(t, rdb, key, FieldSettledFrozen); got != scaled("4") {
 		t.Errorf("frozen = %q, want 4", got)
 	}
-	if got := hgetString(t, rdb, key, FieldSettledAvailable); got != "6" {
+	if got := hgetString(t, rdb, key, FieldSettledAvailable); got != scaled("6") {
 		t.Errorf("available = %q, want 6", got)
 	}
 
@@ -219,7 +230,7 @@ func TestFreezeUnfreeze(t *testing.T) {
 	if !errors.Is(err, ErrInsufficientBalance) {
 		t.Fatalf("want ErrInsufficientBalance, got %v", err)
 	}
-	if got := hgetString(t, rdb, key, FieldSettledAvailable); got != "6" {
+	if got := hgetString(t, rdb, key, FieldSettledAvailable); got != scaled("6") {
 		t.Errorf("available after failed freeze = %q, want 6", got)
 	}
 
@@ -262,7 +273,7 @@ func TestClearTrade(t *testing.T) {
 		t.Fatalf("freeze pending: %v", err)
 	}
 	// 模拟 create_order 的订单冻结记录
-	if _, err := rdb.DoCtx(ctx, "hset", freezeKey, "settled_amount", "6", "pending_amount", "3"); err != nil {
+	if _, err := rdb.DoCtx(ctx, "hset", freezeKey, "settled_amount", scaled("6"), "pending_amount", scaled("3")); err != nil {
 		t.Fatalf("init freeze record: %v", err)
 	}
 
@@ -271,13 +282,13 @@ func TestClearTrade(t *testing.T) {
 		decimal.NewFromFloat(4), decimal.NewFromFloat(2.5), "t1", testIdemTTL); err != nil {
 		t.Fatalf("clear trade 1: %v", err)
 	}
-	if got := hgetString(t, rdb, soldKey, FieldSettledFrozen); got != "2" {
+	if got := hgetString(t, rdb, soldKey, FieldSettledFrozen); got != scaled("2") {
 		t.Errorf("settled_frozen = %q, want 2", got)
 	}
-	if got := hgetString(t, rdb, freezeKey, "settled_amount"); got != "2" {
+	if got := hgetString(t, rdb, freezeKey, "settled_amount"); got != scaled("2") {
 		t.Errorf("freeze settled_amount = %q, want 2", got)
 	}
-	if got := hgetString(t, rdb, boughtKey, FieldPendingAvailable); got != "2.5" {
+	if got := hgetString(t, rdb, boughtKey, FieldPendingAvailable); got != scaled("2.5") {
 		t.Errorf("bought pending_available = %q, want 2.5", got)
 	}
 
@@ -286,16 +297,16 @@ func TestClearTrade(t *testing.T) {
 		decimal.NewFromFloat(4), decimal.NewFromFloat(1.5), "t2", testIdemTTL); err != nil {
 		t.Fatalf("clear trade 2: %v", err)
 	}
-	if got := hgetString(t, rdb, soldKey, FieldSettledFrozen); got != "0" {
+	if got := hgetString(t, rdb, soldKey, FieldSettledFrozen); got != scaled("0") {
 		t.Errorf("settled_frozen = %q, want 0", got)
 	}
-	if got := hgetString(t, rdb, soldKey, FieldPendingFrozen); got != "1" {
+	if got := hgetString(t, rdb, soldKey, FieldPendingFrozen); got != scaled("1") {
 		t.Errorf("pending_frozen = %q, want 1", got)
 	}
-	if got := hgetString(t, rdb, freezeKey, "pending_amount"); got != "1" {
+	if got := hgetString(t, rdb, freezeKey, "pending_amount"); got != scaled("1") {
 		t.Errorf("freeze pending_amount = %q, want 1", got)
 	}
-	if got := hgetString(t, rdb, boughtKey, FieldPendingAvailable); got != "4" {
+	if got := hgetString(t, rdb, boughtKey, FieldPendingAvailable); got != scaled("4") {
 		t.Errorf("bought pending_available = %q, want 4", got)
 	}
 
@@ -304,7 +315,7 @@ func TestClearTrade(t *testing.T) {
 		decimal.NewFromFloat(4), decimal.NewFromFloat(1.5), "t2", testIdemTTL); err != nil {
 		t.Fatalf("clear trade replay: %v", err)
 	}
-	if got := hgetString(t, rdb, boughtKey, FieldPendingAvailable); got != "4" {
+	if got := hgetString(t, rdb, boughtKey, FieldPendingAvailable); got != scaled("4") {
 		t.Errorf("bought pending_available after replay = %q, want 4", got)
 	}
 
@@ -318,7 +329,7 @@ func TestClearTrade(t *testing.T) {
 		decimal.NewFromFloat(1), decimal.NewFromFloat(0.5), "t3", testIdemTTL); err != nil {
 		t.Fatalf("clear trade retry same idem: %v", err)
 	}
-	if got := hgetString(t, rdb, boughtKey, FieldPendingAvailable); got != "4.5" {
+	if got := hgetString(t, rdb, boughtKey, FieldPendingAvailable); got != scaled("4.5") {
 		t.Errorf("bought pending_available = %q, want 4.5", got)
 	}
 }
@@ -341,7 +352,7 @@ func TestCreditFee(t *testing.T) {
 	if err := CreditFee(ctx, rdb, key, decimal.NewFromFloat(0.25), "t1", testIdemTTL); err != nil {
 		t.Fatalf("credit fee replay: %v", err)
 	}
-	if got := hgetString(t, rdb, key, FieldBalance); got != "0.25" {
+	if got := hgetString(t, rdb, key, FieldBalance); got != scaled("0.25") {
 		t.Errorf("balance = %q, want 0.25", got)
 	}
 	// 首次入账自动建 key：version=1，重放不递增
@@ -353,7 +364,7 @@ func TestCreditFee(t *testing.T) {
 	if err := CreditFee(ctx, rdb, key, decimal.NewFromFloat(0.25), "t2", testIdemTTL); err != nil {
 		t.Fatalf("credit fee 2: %v", err)
 	}
-	if got := hgetString(t, rdb, key, FieldBalance); got != "0.5" {
+	if got := hgetString(t, rdb, key, FieldBalance); got != scaled("0.5") {
 		t.Errorf("balance = %q, want 0.5", got)
 	}
 	if got := hgetString(t, rdb, key, "version"); got != "2" {
@@ -399,17 +410,17 @@ func TestCreateOrder(t *testing.T) {
 	}
 
 	// 冻结结果
-	if got := hgetString(t, rdb, balKey, FieldSettledAvailable); got != "6" {
+	if got := hgetString(t, rdb, balKey, FieldSettledAvailable); got != scaled("6") {
 		t.Errorf("settled_available = %q, want 6", got)
 	}
-	if got := hgetString(t, rdb, balKey, FieldSettledFrozen); got != "4" {
+	if got := hgetString(t, rdb, balKey, FieldSettledFrozen); got != scaled("4") {
 		t.Errorf("settled_frozen = %q, want 4", got)
 	}
 	// 订单冻结记录
-	if got := hgetString(t, rdb, freezeKey, "settled_amount"); got != "4" {
+	if got := hgetString(t, rdb, freezeKey, "settled_amount"); got != scaled("4") {
 		t.Errorf("freeze settled_amount = %q, want 4", got)
 	}
-	if got := hgetString(t, rdb, freezeKey, "pending_amount"); got != "0" {
+	if got := hgetString(t, rdb, freezeKey, "pending_amount"); got != scaled("0") {
 		t.Errorf("freeze pending_amount = %q, want 0", got)
 	}
 	// 订单记录状态
@@ -448,7 +459,7 @@ func TestCreateOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create order replay: %v", err)
 	}
-	if got := hgetString(t, rdb, balKey, FieldSettledFrozen); got != "4" {
+	if got := hgetString(t, rdb, balKey, FieldSettledFrozen); got != scaled("4") {
 		t.Errorf("settled_frozen after replay = %q, want 4", got)
 	}
 
@@ -466,7 +477,7 @@ func TestCreateOrder(t *testing.T) {
 		}); err != nil {
 		t.Fatalf("create order 2: %v", err)
 	}
-	if got := hgetString(t, rdb, balKey, FieldSettledFrozen); got != "10" {
+	if got := hgetString(t, rdb, balKey, FieldSettledFrozen); got != scaled("10") {
 		t.Errorf("settled_frozen = %q, want 10", got)
 	}
 
@@ -491,5 +502,92 @@ func TestCreateOrder(t *testing.T) {
 	}
 	if n, ok := ev.(int64); !ok || n != 0 {
 		t.Errorf("nonce3 exists = %v, want 0", ev)
+	}
+}
+
+// TestScalePrecisionNoDrift 整数化改造的精度回归：浮点方案下 0.001 累加 1000 次
+// 会产生 ...0001 级尾差（HINCRBYFLOAT），整数 scale 运算必须精确到分毫不差
+func TestScalePrecisionNoDrift(t *testing.T) {
+	ctx := context.Background()
+	rdb := newLocalRedis(t)
+	if err := LoadZero(ctx, rdb); err != nil {
+		t.Fatalf("load function library: %v", err)
+	}
+	key := "TEST:lua:precision:" + strconv.FormatInt(time.Now().UnixNano(), 10)
+	defer func() { _, _ = rdb.DelCtx(ctx, key) }()
+
+	// 1000 次 0.001 入账，余额必须精确等于 1
+	step := decimal.NewFromFloat(0.001)
+	for i := 0; i < 1000; i++ {
+		if err := Deposit(ctx, rdb, key, FieldSettledAvailable, step,
+			fmt.Sprintf("p%d", i), testIdemTTL); err != nil {
+			t.Fatalf("deposit %d: %v", i, err)
+		}
+	}
+	if got := hgetString(t, rdb, key, FieldSettledAvailable); got != scaled("1") {
+		t.Fatalf("balance after 1000 x 0.001 = %s, want exact %s (no float drift)",
+			got, scaled("1"))
+	}
+}
+
+// TestScaleBigNumbers 超出 double 精确范围（>2^53）的大金额运算：快路径与
+// 慢路径（逐位字符串运算）结果必须一致且精确
+func TestScaleBigNumbers(t *testing.T) {
+	ctx := context.Background()
+	rdb := newLocalRedis(t)
+	if err := LoadZero(ctx, rdb); err != nil {
+		t.Fatalf("load function library: %v", err)
+	}
+	key := "TEST:lua:bigint:" + strconv.FormatInt(time.Now().UnixNano(), 10)
+	defer func() { _, _ = rdb.DelCtx(ctx, key) }()
+
+	// 大额充值：scale 后 20 位（>2^53，必然走慢路径）
+	huge := decimal.NewFromInt(98765432).Add(decimal.NewFromFloat(0.12345678))
+	if err := Deposit(ctx, rdb, key, FieldSettledAvailable, huge, "h1", testIdemTTL); err != nil {
+		t.Fatalf("deposit huge: %v", err)
+	}
+	if got := hgetString(t, rdb, key, FieldSettledAvailable); got != scaled(huge.String()) {
+		t.Fatalf("huge deposit stored = %s, want %s", got, scaled(huge.String()))
+	}
+
+	// 大额冻结 + 解冻：往返必须回到原值
+	if err := Freeze(ctx, rdb, key, FieldSettledAvailable, huge, "f1", testIdemTTL); err != nil {
+		t.Fatalf("freeze huge: %v", err)
+	}
+	if got := hgetString(t, rdb, key, FieldSettledFrozen); got != scaled(huge.String()) {
+		t.Fatalf("frozen = %s, want %s", got, scaled(huge.String()))
+	}
+	if err := Unfreeze(ctx, rdb, key, FieldSettledFrozen, huge, "u1", testIdemTTL); err != nil {
+		t.Fatalf("unfreeze huge: %v", err)
+	}
+	if got := hgetString(t, rdb, key, FieldSettledAvailable); got != scaled(huge.String()) {
+		t.Fatalf("available after unfreeze = %s, want %s (round-trip exact)", got, scaled(huge.String()))
+	}
+	if got := hgetString(t, rdb, key, FieldSettledFrozen); got != scaled("0") {
+		t.Fatalf("frozen after unfreeze = %s, want 0", got)
+	}
+}
+
+// TestScaleBigInsufficientBalance 大金额余额不足判定（慢路径比较）
+func TestScaleBigInsufficientBalance(t *testing.T) {
+	ctx := context.Background()
+	rdb := newLocalRedis(t)
+	if err := LoadZero(ctx, rdb); err != nil {
+		t.Fatalf("load function library: %v", err)
+	}
+	key := "TEST:lua:bigshort:" + strconv.FormatInt(time.Now().UnixNano(), 10)
+	defer func() { _, _ = rdb.DelCtx(ctx, key) }()
+
+	if err := Deposit(ctx, rdb, key, FieldSettledAvailable, decimal.NewFromInt(1), "d1", testIdemTTL); err != nil {
+		t.Fatalf("deposit: %v", err)
+	}
+	// 比 1 多 1 个最小单位的大额扣减，必须判定不足且余额分毫未动
+	want := decimal.NewFromInt(1).Add(decimal.NewFromFloat(0.00000001))
+	err := Debit(ctx, rdb, key, FieldSettledFrozen, want, "b1", testIdemTTL)
+	if !errors.Is(err, ErrInsufficientBalance) {
+		t.Fatalf("want ErrInsufficientBalance, got %v", err)
+	}
+	if got := hgetString(t, rdb, key, FieldSettledAvailable); got != scaled("1") {
+		t.Fatalf("available after failed debit = %s, want unchanged %s", got, scaled("1"))
 	}
 }
