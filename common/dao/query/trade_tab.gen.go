@@ -45,6 +45,7 @@ func newTradeTab(db *gorm.DB, opts ...gen.DOOption) tradeTab {
 	_tradeTab.CreatedAt = field.NewTime(tableName, "created_at")
 	_tradeTab.UpdatedAt = field.NewTime(tableName, "updated_at")
 	_tradeTab.LastError = field.NewString(tableName, "last_error")
+	_tradeTab.SettleStatus = field.NewInt16(tableName, "settle_status")
 
 	_tradeTab.fillFieldMap()
 
@@ -73,6 +74,7 @@ type tradeTab struct {
 	CreatedAt    field.Time
 	UpdatedAt    field.Time
 	LastError    field.String
+	SettleStatus field.Int16 // 链上结算状态：0 未结算（清算完成待上链）1 链上已结算（终态）
 
 	fieldMap map[string]field.Expr
 }
@@ -107,6 +109,7 @@ func (t *tradeTab) updateTableName(table string) *tradeTab {
 	t.CreatedAt = field.NewTime(table, "created_at")
 	t.UpdatedAt = field.NewTime(table, "updated_at")
 	t.LastError = field.NewString(table, "last_error")
+	t.SettleStatus = field.NewInt16(table, "settle_status")
 
 	t.fillFieldMap()
 
@@ -131,7 +134,7 @@ func (t *tradeTab) GetFieldByName(fieldName string) (field.OrderExpr, bool) {
 }
 
 func (t *tradeTab) fillFieldMap() {
-	t.fieldMap = make(map[string]field.Expr, 18)
+	t.fieldMap = make(map[string]field.Expr, 19)
 	t.fieldMap["trade_id"] = t.TradeID
 	t.fieldMap["market"] = t.Market
 	t.fieldMap["price"] = t.Price
@@ -150,6 +153,7 @@ func (t *tradeTab) fillFieldMap() {
 	t.fieldMap["created_at"] = t.CreatedAt
 	t.fieldMap["updated_at"] = t.UpdatedAt
 	t.fieldMap["last_error"] = t.LastError
+	t.fieldMap["settle_status"] = t.SettleStatus
 }
 
 func (t tradeTab) clone(db *gorm.DB) tradeTab {

@@ -30,6 +30,7 @@ func InitializeApp(ctx context.Context) (*app.App, error) {
 	orderDAO := kessoku.Bind[dao.OrderDAO](kessoku.Provide(dao.NewOrderDAO)).Fn()(db)
 	clearOpDAO := kessoku.Bind[dao.ClearOpDAO](kessoku.Provide(dao.NewClearOpDAO)).Fn()(db)
 	balanceFlowDAO := kessoku.Bind[dao.BalanceFlowDAO](kessoku.Provide(dao.NewBalanceFlowDAO)).Fn()(db)
+	settleBatchDAO := kessoku.Bind[dao.SettleBatchDAO](kessoku.Provide(dao.NewSettleBatchDAO)).Fn()(db)
 	tradeSvrServer := kessoku.Provide(server.NewTradeSvrServer).Fn()(serviceContext, tradeDAO)
 	var err1 error
 	outboxRelay, err1 := kessoku.Provide(logic.NewOutboxRelay).Fn()(serviceContext, orderDAO)
@@ -67,6 +68,12 @@ func InitializeApp(ctx context.Context) (*app.App, error) {
 		var zero *app.App
 		return zero, err6
 	}
-	app0 := kessoku.Provide(app.NewApp).Fn()(config0, tradeSvrServer, outboxRelay, tradeConsumer, clearCompensator, balanceFlowConsumer, forceWithdrawConsumer, orderCancelResultConsumer)
+	var err7 error
+	settleDoneConsumer, err7 := kessoku.Provide(logic.NewSettleDoneConsumer).Fn()(ctx, serviceContext, tradeDAO, settleBatchDAO, orderDAO)
+	if err7 != nil {
+		var zero *app.App
+		return zero, err7
+	}
+	app0 := kessoku.Provide(app.NewApp).Fn()(config0, tradeSvrServer, outboxRelay, tradeConsumer, clearCompensator, balanceFlowConsumer, forceWithdrawConsumer, orderCancelResultConsumer, settleDoneConsumer)
 	return app0, nil
 }

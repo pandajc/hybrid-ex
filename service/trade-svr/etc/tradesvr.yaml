@@ -25,6 +25,8 @@ Kafka:
   ForceWithdrawGroup: force_withdraw_consumer
   CancelResultTopic: order_cancel_result
   CancelResultGroup: cancel_result_consumer
+  SettleDoneTopic: settle_done
+  SettleDoneGroup: settle_done_consumer
 Clear:
   MakerFeeRate: "0.001"
   TakerFeeRate: "0.002"

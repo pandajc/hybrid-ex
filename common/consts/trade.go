@@ -49,7 +49,46 @@ const (
 	OrderStatusFilled = "FILLED"
 	// OrderStatusCanceled 已撤销（终态：冻结余量已解冻）
 	OrderStatusCanceled = "CANCELED"
+	// OrderStatusSettled 链上已结算（成交全部清算并上链结算确认后的终局标记，
+	// 仅 Redis 订单记录流转，order_tab.status 保持 FILLED 的成交语义）
+	OrderStatusSettled = "SETTLED"
 )
+
+// TradeSettleStatus 链上结算状态（trade_tab.settle_status）
+type TradeSettleStatus int16
+
+const (
+	// TradeSettleStatusPending 未结算：清算完成（clear_status=2）待上链
+	TradeSettleStatusPending TradeSettleStatus = 0
+	// TradeSettleStatusSettled 链上已结算：Settle contract 结算事件确认（终态）
+	TradeSettleStatusSettled TradeSettleStatus = 1
+)
+
+// SettleBatchStatus 上链提交状态（settle_batch_tab.status）
+type SettleBatchStatus int16
+
+const (
+	// SettleBatchStatusPrepared 已组批待提交（含提交未确认，每轮重试；batchId 幂等）
+	SettleBatchStatusPrepared SettleBatchStatus = 0
+	// SettleBatchStatusSubmitted 已提交上链：batchSettle 交易确认成功
+	// （批次终态以 BatchSettleEvent 消费侧的 trade_tab.settle_status 为准）
+	SettleBatchStatusSubmitted SettleBatchStatus = 1
+	// SettleBatchStatusFailed 提交失败：交易 revert（多为链上重复结算/域配置不一致），
+	// 终态不重试，告警人工排查
+	SettleBatchStatusFailed SettleBatchStatus = 2
+)
+
+func (s SettleBatchStatus) String() string {
+	switch s {
+	case SettleBatchStatusPrepared:
+		return "PREPARED"
+	case SettleBatchStatusSubmitted:
+		return "SUBMITTED"
+	case SettleBatchStatusFailed:
+		return "FAILED"
+	}
+	return "UNKNOWN"
+}
 
 // BalanceFlowType 余额流水类型（balance_flow_tab.biz_type）
 type BalanceFlowType string
@@ -63,4 +102,9 @@ const (
 	BalanceFlowTypeClearSell BalanceFlowType = "CLEAR_SELL"
 	// BalanceFlowTypeClearBuy 清算买入腿：买入 token 净额（已扣手续费）入账（amount 为正，biz_no=tradeId）
 	BalanceFlowTypeClearBuy BalanceFlowType = "CLEAR_BUY"
+	// BalanceFlowTypeSettleSell 链上结算：卖方买入腿净额 pending → settled（总额不变的资金转移，
+	// amount 记转移量，biz_no=tradeId:SELLER_SETTLE）
+	BalanceFlowTypeSettleSell BalanceFlowType = "SETTLE_SELL"
+	// BalanceFlowTypeSettleBuy 链上结算：买方买入腿净额 pending → settled（biz_no=tradeId:BUYER_SETTLE）
+	BalanceFlowTypeSettleBuy BalanceFlowType = "SETTLE_BUY"
 )

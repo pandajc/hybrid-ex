@@ -58,11 +58,15 @@ type TradeDAO interface {
 	// MarkClearFailed 成交清算总状态置为「清算失败待人工」（仅从清算中流转），
 	// 记录失败原因；补偿扫描只扫清算中，置失败后不再扫到
 	MarkClearFailed(ctx context.Context, tradeId int64, cause error) error
+	// MarkSettled 成交链上结算状态置为已结算（幂等：仅 settle_status=0 时更新，
+	// settle_done 消费侧在链上结算事件确认后调用）
+	MarkSettled(ctx context.Context, tradeId int64) error
 	// FindUnclearTrades 查询清算中的行（clear_status=清算中 且 updated_at 早于 staleBefore），
 	// 按更新时间升序，供补偿扫描捞出续作；limit 限制批量大小
 	FindUnclearTrades(ctx context.Context, staleBefore time.Time, limit int) ([]*Trade, error)
-	// FindClearedTrades 查询清算完成（clear_status=清算完成）的成交，按 trade_id 升序，
-	// limit 限制单批数量；供 chain-svr 提取待上链结算数据
+	// FindClearedTrades 查询清算完成且未上链结算（clear_status=清算完成 且
+	// settle_status=未结算）的成交，按 trade_id 升序，limit 限制单批数量；
+	// 供 chain-svr 提取待上链结算数据（走 idx_trade_tab_settle_pending 部分索引）
 	FindClearedTrades(ctx context.Context, limit int) ([]*Trade, error)
 	// FindRecentTrades 按市场查询最近成交（trade_time 降序），供 api-svr 展示成交流水；
 	// market 为空则不过滤
@@ -137,6 +141,18 @@ func (d *tradeDAO) MarkClearFailed(ctx context.Context, tradeId int64, cause err
 	return err
 }
 
+// MarkSettled 成交链上结算状态置为已结算（幂等：仅 settle_status=0 时更新）
+func (d *tradeDAO) MarkSettled(ctx context.Context, tradeId int64) error {
+	// updated_at 由 gorm 按字段名约定自动填充，勿显式赋值
+	_, err := d.q.TradeTab.WithContext(ctx).
+		Where(
+			d.q.TradeTab.TradeID.Eq(tradeId),
+			d.q.TradeTab.SettleStatus.Eq(int16(0)),
+		).
+		UpdateSimple(d.q.TradeTab.SettleStatus.Value(int16(1)))
+	return err
+}
+
 func (d *tradeDAO) FindUnclearTrades(ctx context.Context, staleBefore time.Time, limit int) ([]*Trade, error) {
 	t := d.q.TradeTab
 	// 部分索引 idx_trade_tab_unclear：(updated_at) WHERE clear_status = 1（清算中）
@@ -150,7 +166,7 @@ func (d *tradeDAO) FindUnclearTrades(ctx context.Context, staleBefore time.Time,
 		Find()
 }
 
-// FindClearedTrades 查询清算完成的成交（按 trade_id 升序）
+// FindRecentTrades 查询指定交易对的最近成交（按 trade_time 降序）
 func (d *tradeDAO) FindRecentTrades(ctx context.Context, market string, limit int) ([]*Trade, error) {
 	t := d.q.TradeTab
 	stmt := t.WithContext(ctx)
@@ -160,10 +176,16 @@ func (d *tradeDAO) FindRecentTrades(ctx context.Context, market string, limit in
 	return stmt.Order(t.TradeTime.Desc()).Limit(limit).Find()
 }
 
+// FindClearedTrades 查询清算完成且未上链结算（clear_status=清算完成 且
+// settle_status=未结算）的成交，按 trade_id 升序，limit 限制单批数量
+// （走 idx_trade_tab_settle_pending 部分索引）
 func (d *tradeDAO) FindClearedTrades(ctx context.Context, limit int) ([]*Trade, error) {
 	t := d.q.TradeTab
 	return t.WithContext(ctx).
-		Where(t.ClearStatus.Eq(int16(consts.TradeClearStatusCleared))).
+		Where(
+			t.ClearStatus.Eq(int16(consts.TradeClearStatusCleared)),
+			t.SettleStatus.Eq(int16(consts.TradeSettleStatusPending)),
+		).
 		Order(t.TradeID).
 		Limit(limit).
 		Find()

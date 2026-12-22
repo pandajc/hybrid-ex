@@ -2,13 +2,23 @@ package logic
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 
+	"hybrid-ex/common/consts"
+	"hybrid-ex/common/contracts/settle"
 	"hybrid-ex/common/dao"
+	"hybrid-ex/common/eip712"
 	"hybrid-ex/service/chain-svr/internal/svc"
 
+	"github.com/ethereum/go-ethereum/accounts/abi/bind"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/shopspring/decimal"
 	"github.com/zeromicro/go-zero/core/logc"
 )
@@ -41,21 +51,81 @@ type TradeSettlement struct {
 	TradeTime int64
 }
 
-// SettlementScanner 已清算成交扫描器：周期扫描 trade_tab 中清算完成的成交
-// （clear_status=2），提取关键字段组装 TradeSettlement 批次，准备调用智能合约。
-// todo: 上链状态标记/提交游标，避免每轮重复组批同一批数据（当前仅组装备用）
+// SettlementScanner 已清算成交扫描器：周期扫描 trade_tab 中清算完成未结算的成交
+// （clear_status=2 且 settle_status=0），提取关键字段组装 TradeSettlement 批次，
+// 落库批次映射后构造 SettlementBatch → operator EIP-712 签名 → 提交 Settle
+// contract 的 batchSettle 交易（见 settlement_submit.go）
 type SettlementScanner struct {
 	ctx      context.Context
 	svcCtx   *svc.ServiceContext
 	tradeDAO dao.TradeDAO
+	batchDAO dao.SettleBatchDAO
+	// client 链 RPC 客户端
+	client *ethclient.Client
+	// transactor Settle 合约交易发送器（abigen 生成）
+	transactor *settle.SettleTransactor
+	// txOpts 交易发送选项（operator 私钥 + 链 ID），发送时复制并按调用设置 ctx
+	txOpts *bind.TransactOpts
+	// signer SettlementBatch 的 EIP-712 签名器（operator 身份，域参数与合约一致）
+	signer *eip712.Signer
+	// settleAddr Settle 合约地址
+	settleAddr common.Address
+	// tokenAddrBySym token 符号 → 链上合约地址（NATIVE = 零地址）
+	tokenAddrBySym map[string]common.Address
+	// tokenDecimalsBySym token 符号 → 精度（人读单位 → 链上最小单位换算）
+	tokenDecimalsBySym map[string]int
 }
 
-func NewSettlementScanner(ctx context.Context, svcCtx *svc.ServiceContext, tradeDAO dao.TradeDAO) *SettlementScanner {
-	return &SettlementScanner{
-		ctx:      ctx,
-		svcCtx:   svcCtx,
-		tradeDAO: tradeDAO,
+// NewSettlementScanner 构造结算扫描器：拨号链 RPC → 解析 operator 私钥 →
+// 构造 Settle 交易发送器与 EIP-712 签名器 → 加载 token 符号映射
+func NewSettlementScanner(ctx context.Context, svcCtx *svc.ServiceContext,
+	tradeDAO dao.TradeDAO, batchDAO dao.SettleBatchDAO, tokenDAO dao.TokenDAO) (*SettlementScanner, error) {
+	client, _, _, _, settleAddr, err := dialChain(ctx, svcCtx.Config.Chain)
+	if err != nil {
+		return nil, err
 	}
+	if svcCtx.Config.Chain.OperatorPrivateKey == "" {
+		client.Close()
+		return nil, fmt.Errorf("chain operator private key required")
+	}
+	key, err := crypto.HexToECDSA(strings.TrimPrefix(svcCtx.Config.Chain.OperatorPrivateKey, "0x"))
+	if err != nil {
+		client.Close()
+		return nil, fmt.Errorf("parse operator private key: %w", err)
+	}
+	chainID, err := client.ChainID(ctx)
+	if err != nil {
+		client.Close()
+		return nil, fmt.Errorf("chain id: %w", err)
+	}
+	txOpts, err := bind.NewKeyedTransactorWithChainID(key, chainID)
+	if err != nil {
+		client.Close()
+		return nil, fmt.Errorf("new keyed transactor: %w", err)
+	}
+	transactor, err := settle.NewSettleTransactor(settleAddr, client)
+	if err != nil {
+		client.Close()
+		return nil, fmt.Errorf("new settle transactor: %w", err)
+	}
+	tokenAddrBySym, tokenDecimalsBySym, err := loadTokenContracts(ctx, tokenDAO)
+	if err != nil {
+		client.Close()
+		return nil, err
+	}
+	return &SettlementScanner{
+		ctx:                ctx,
+		svcCtx:             svcCtx,
+		tradeDAO:           tradeDAO,
+		batchDAO:           batchDAO,
+		client:             client,
+		transactor:         transactor,
+		txOpts:             txOpts,
+		signer:             settle.NewBatchSigner(key, chainID, settleAddr),
+		settleAddr:         settleAddr,
+		tokenAddrBySym:     tokenAddrBySym,
+		tokenDecimalsBySym: tokenDecimalsBySym,
+	}, nil
 }
 
 // Start 启动扫描循环（后台协程），ctx 取消后退出
@@ -66,7 +136,8 @@ func (s *SettlementScanner) Start(ctx context.Context) {
 
 func (s *SettlementScanner) loop() {
 	interval := s.svcCtx.Config.Chain.ScanInterval
-	logc.Infof(s.ctx, "settlement scanner started, interval: %v, batch: %v", interval, tradeScanBatchSize)
+	logc.Infof(s.ctx, "settlement scanner started, interval: %v, batch: %v, settle: %v",
+		interval, tradeScanBatchSize, s.settleAddr)
 	for {
 		select {
 		case <-s.ctx.Done():
@@ -78,7 +149,8 @@ func (s *SettlementScanner) loop() {
 	}
 }
 
-// scanOnce 单轮扫描：取一批评算完成（clear_status=2）的成交，提取关键字段组装结算数据
+// scanOnce 单轮扫描：取一批评算完成未结算（clear_status=2 且 settle_status=0）的
+// 成交，提取关键字段组装结算数据；新批次提交上链，历史批次仅待提交状态重试
 func (s *SettlementScanner) scanOnce() {
 	ctx := s.ctx
 	rows, err := s.tradeDAO.FindClearedTrades(ctx, tradeScanBatchSize)
@@ -113,9 +185,46 @@ func (s *SettlementScanner) scanOnce() {
 			TradeTime:    row.TradeTime,
 		})
 	}
-	logc.Infof(ctx, "settlement batch prepared, count: %v, firstTradeId: %v, lastTradeId: %v",
-		len(list), list[0].TradeID, list[len(list)-1].TradeID)
-	// todo: 调用智能合约上链，消费 list（按 TradeID 幂等）
+	// 批次落库：batchId 由成交列表内容确定性生成（同一批内容 → 同一 batchId，
+	// 重复组批/链上重复调用幂等），Settle contract 的 settledTrades 映射按 tradeId
+	// 防重，settle_batch_tab 是结算事件消费侧反查成交列表的依据
+	ids := make([]int64, 0, len(list))
+	for _, t := range list {
+		ids = append(ids, t.TradeID)
+	}
+	idsJSON, err := json.Marshal(ids)
+	if err != nil {
+		logc.Errorf(ctx, "settlement batch marshal trade ids err: %v", err)
+		return
+	}
+	sum := sha256.Sum256(idsJSON)
+	batchId := "0x" + hex.EncodeToString(sum[:])
+	inserted, err := s.batchDAO.Insert(ctx, &dao.SettleBatch{
+		BatchID:  batchId,
+		TradeIds: string(idsJSON),
+		Count:    int32(len(ids)),
+	})
+	if err != nil {
+		logc.Errorf(ctx, "settlement batch insert err: %v", err)
+		return
+	}
+	if !inserted {
+		// 同批内容此前已组批：仅待提交状态重试（已提交/失败不重复上链）；
+		// 提交确认成功后成交由 settle_done 消费侧置 settle_status=1，不再扫到
+		batch, err := s.batchDAO.FindByBatchId(ctx, batchId)
+		if err != nil {
+			logc.Errorf(ctx, "settlement batch find err: %v, batchId: %v", err, batchId)
+			return
+		}
+		if consts.SettleBatchStatus(batch.Status) != consts.SettleBatchStatusPrepared {
+			return
+		}
+		logc.Infof(ctx, "settlement batch retry submit, batchId: %v, count: %v", batchId, len(list))
+	} else {
+		logc.Infof(ctx, "settlement batch prepared, batchId: %v, count: %v, firstTradeId: %v, lastTradeId: %v",
+			batchId, len(list), list[0].TradeID, list[len(list)-1].TradeID)
+	}
+	s.submitBatch(ctx, batchId, list)
 }
 
 // splitMarket 拆分交易对为 base/quote，格式 BASE-QUOTE（如 TOKENA-TOKENB）

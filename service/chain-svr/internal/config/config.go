@@ -32,6 +32,13 @@ type ChainConfig struct {
 	RpcUrl string
 	// VaultAddress Vault contract 地址
 	VaultAddress string
+	// SettleAddress Settle contract 地址（批量结算事件源）
+	SettleAddress string
+	// OperatorPrivateKey operator 私钥：EIP-712 签名 SettlementBatch + 提交
+	// batchSettle 交易。合约鉴权只认签名（operator 地址在合约部署时指定），
+	// 交易发送方可以是任意有 gas 的账户；当前简化为同一私钥，生产部署建议
+	// 拆分（operator 离线冷签 / sender 热钱包发交易）
+	OperatorPrivateKey string
 	// StartBlock 首次扫描起始区块（无 DB 游标时使用；DB 游标存在则从游标+1 继续）
 	StartBlock int64 `json:",default=0"`
 	// BlockScanInterval 区块扫描间隔

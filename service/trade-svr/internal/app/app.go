@@ -32,12 +32,15 @@ type App struct {
 	fwConsumer *logic.ForceWithdrawConsumer
 	// cancelResultConsumer 撮合取消结果消费者（order_cancel_result → 解冻 + 状态回写）
 	cancelResultConsumer *logic.OrderCancelResultConsumer
+	// settleDoneConsumer 链上批量结算完成消费者（settle_done → 终态处理）
+	settleDoneConsumer *logic.SettleDoneConsumer
 }
 
 func NewApp(config *config.Config, server *server.TradeSvrServer, relay *logic.OutboxRelay,
 	tradeConsumer *logic.TradeConsumer, compensator *logic.ClearCompensator,
 	flowConsumer *logic.BalanceFlowConsumer, fwConsumer *logic.ForceWithdrawConsumer,
-	cancelResultConsumer *logic.OrderCancelResultConsumer) *App {
+	cancelResultConsumer *logic.OrderCancelResultConsumer,
+	settleDoneConsumer *logic.SettleDoneConsumer) *App {
 	return &App{
 		config:               config,
 		server:               server,
@@ -47,6 +50,7 @@ func NewApp(config *config.Config, server *server.TradeSvrServer, relay *logic.O
 		flowConsumer:         flowConsumer,
 		fwConsumer:           fwConsumer,
 		cancelResultConsumer: cancelResultConsumer,
+		settleDoneConsumer:   settleDoneConsumer,
 	}
 }
 
@@ -64,6 +68,8 @@ func (a *App) Run(ctx context.Context) error {
 	a.fwConsumer.Start(ctx)
 	// 取消结果消费：撮合确认取消 → 解冻冻结余量 + Redis/DB 状态回写
 	a.cancelResultConsumer.Start(ctx)
+	// 链上结算消费：批量结算事件 → 结算余额/成交状态/订单状态/流水
+	a.settleDoneConsumer.Start(ctx)
 
 	s := zrpc.MustNewServer(a.config.RpcServerConf, func(grpcServer *grpc.Server) {
 		trade_svr.RegisterTradeSvrServer(grpcServer, a.server)

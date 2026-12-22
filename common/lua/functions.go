@@ -306,6 +306,7 @@ func boolArg(b bool) string {
 // 已注册的 function 名（取消订单链路），与 ex.lua 中 redis.register_function 一致
 const (
 	FuncMarkOrderTraded  = "mark_order_traded"
+	FuncMarkOrderSettled = "mark_order_settled"
 	FuncCancelOrder      = "cancel_order"
 	FuncClaimRelayOrder  = "claim_relay_order"
 	FuncMarkSentOrCancel = "mark_sent_or_cancel"
@@ -318,6 +319,12 @@ func MarkOrderTraded(ctx context.Context, rdb *zeroredis.Redis, orderKey, status
 	_, err := rdb.DoCtx(ctx, "fcall", FuncMarkOrderTraded, 1, orderKey,
 		status, nowUnixMilli())
 	return mapTransferResult(err)
+}
+
+// MarkOrderSettled 链上结算确认的订单终局标记：FILLED → SETTLED（全部额度消耗完）；
+// PARTIAL_FILLED/CANCELED 不流转返回 "skip"，已 SETTLED 返回 "duplicate"
+func MarkOrderSettled(ctx context.Context, rdb *zeroredis.Redis, orderKey string) (string, error) {
+	return fcallStatus(ctx, rdb, []any{"fcall", FuncMarkOrderSettled, 1, orderKey, nowUnixMilli()})
 }
 
 // fcallStatus 执行 FCALL 并把 {ok='x'} 的 x 作为状态字符串返回；

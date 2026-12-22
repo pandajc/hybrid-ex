@@ -26,14 +26,20 @@ func InitializeApp(ctx context.Context) (*app.App, error) {
 	}
 	db := serviceContext.Db
 	tradeDAO := kessoku.Bind[dao.TradeDAO](kessoku.Provide(dao.NewTradeDAO)).Fn()(db)
-	blockScanDAO := kessoku.Bind[dao.BlockScanDAO](kessoku.Provide(dao.NewBlockScanDAO)).Fn()(db)
+	settleBatchDAO := kessoku.Bind[dao.SettleBatchDAO](kessoku.Provide(dao.NewSettleBatchDAO)).Fn()(db)
 	tokenDAO := kessoku.Bind[dao.TokenDAO](kessoku.Provide(dao.NewTokenDAO)).Fn()(db)
-	settlementScanner := kessoku.Provide(logic.NewSettlementScanner).Fn()(ctx, serviceContext, tradeDAO)
+	blockScanDAO := kessoku.Bind[dao.BlockScanDAO](kessoku.Provide(dao.NewBlockScanDAO)).Fn()(db)
 	var err1 error
-	blockScanner, err1 := kessoku.Provide(logic.NewBlockScanner).Fn()(ctx, serviceContext, blockScanDAO, tokenDAO)
+	settlementScanner, err1 := kessoku.Provide(logic.NewSettlementScanner).Fn()(ctx, serviceContext, tradeDAO, settleBatchDAO, tokenDAO)
 	if err1 != nil {
 		var zero *app.App
 		return zero, err1
+	}
+	var err2 error
+	blockScanner, err2 := kessoku.Provide(logic.NewBlockScanner).Fn()(ctx, serviceContext, blockScanDAO, tokenDAO)
+	if err2 != nil {
+		var zero *app.App
+		return zero, err2
 	}
 	app0 := kessoku.Provide(app.NewApp).Fn()(config0, settlementScanner, blockScanner)
 	return app0, nil

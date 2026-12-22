@@ -500,4 +500,21 @@ redis.register_function('cancel_order', cancel_order)
 redis.register_function('claim_relay_order', claim_relay_order)
 redis.register_function('mark_sent_or_cancel', mark_sent_or_cancel)
 redis.register_function('finalize_cancel', finalize_cancel)
+-- 链上结算确认的订单终局标记：成交对应的订单全部额度消耗完（FILLED）时，
+-- Redis 订单记录状态流转 FILLED → SETTLED（order_tab.status 保持 FILLED 的成交
+-- 语义）；PARTIAL_FILLED（仍有剩余额度在簿）与 CANCELED 终态不流转
+local function mark_order_settled(keys, args)
+    local order_key = keys[1]
+    local status = redis.call('HGET', order_key, 'status') or 'PENDING'
+    if status == 'SETTLED' then
+        return {ok = 'duplicate'}
+    end
+    if status == 'FILLED' then
+        redis.call('HSET', order_key, 'status', 'SETTLED', 'updated_at', args[1])
+        return {ok = 'success'}
+    end
+    return {ok = 'skip'}
+end
+
 redis.register_function('mark_order_traded', mark_order_traded)
+redis.register_function('mark_order_settled', mark_order_settled)

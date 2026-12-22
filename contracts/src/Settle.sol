@@ -2,9 +2,12 @@
 pragma solidity ^0.8.13;
 
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {EIP712} from "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
+import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
+
 import {Vault} from "./Vault.sol";
 
-contract Settle is Ownable{
+contract Settle is Ownable, EIP712 {
     address operator;
     address feeWallet;
     Vault public vault;
@@ -23,14 +26,7 @@ contract Settle is Ownable{
         uint256 timestamp
     );
 
-    modifier onlyOperator(address _operator) {
-        if (operator != _operator) {
-            revert NoAuthError();
-        }
-        _;
-    }
-
-    constructor(address _operator, address payable _vault, address _feeWallet) Ownable(msg.sender) {
+    constructor(address _operator, address payable _vault, address _feeWallet) Ownable(msg.sender) EIP712("Settle", "1.0") {
         require(_feeWallet != address(0), "invalid fee wallet address");
         operator = _operator;
         vault = Vault(_vault);
@@ -51,7 +47,10 @@ contract Settle is Ownable{
         return feeBalances[token];
     }
 
-    function batchSettle(SettlementBatch calldata _batch) external onlyOperator(msg.sender) {
+    function batchSettle(SettlementBatch calldata _batch) external {
+        address recoveredOperator = _recoverOperatorAddress(_batch,  _batch.operatorSig);
+        require(recoveredOperator == operator, "invalid operator signature");
+
         uint256 count = _batch.trades.length;
         require(count > 0, "no trades");
         bytes32 batchId = _batch.batchId;
@@ -101,6 +100,51 @@ contract Settle is Ownable{
         settledTrades[trade.tradeId] = true;
     }
 
+    
+    function _recoverOperatorAddress(SettlementBatch calldata _batch, bytes calldata operatorSig) 
+        internal view returns (address) {
+        bytes32 batchHash = _hashBatch(_batch);
+        bytes32 digest = _hashTypedDataV4(batchHash);
+        return ECDSA.recover(digest, operatorSig);
+    }
+
+    function _hashTrade(Trade calldata trade) internal pure returns (bytes32) {
+        return keccak256(
+            abi.encode(
+                TRADE_TYPEHASH,
+                trade.tradeId,
+                trade.maker,
+                trade.taker,
+                trade.baseToken,
+                trade.quoteToken,
+                trade.baseAmount,
+                trade.quoteAmount,
+                trade.makerFee,
+                trade.takerFee,
+                trade.isBuy
+            )
+        );
+    }
+
+    function _hashBatch(SettlementBatch calldata _batch) internal pure returns (bytes32) {
+        // Hash all trades
+        bytes32[] memory tradeHashes = new bytes32[](_batch.trades.length);
+        for (uint256 i = 0; i < _batch.trades.length; i++) {
+            tradeHashes[i] = _hashTrade(_batch.trades[i]);
+        }
+        bytes32 tradesHash = keccak256(abi.encodePacked(tradeHashes));
+
+        return keccak256(
+            abi.encode(
+                BATCH_TYPEHASH,
+                _batch.batchId,
+                tradesHash,
+                _batch.timestamp
+            )
+        );
+    }
+
+
     struct Trade {
         bytes32 tradeId;
         address maker;
@@ -120,4 +164,30 @@ contract Settle is Ownable{
         uint256 timestamp;
         bytes operatorSig;
     }
+
+    bytes32 public constant TRADE_TYPEHASH =
+        keccak256(
+            "Trade(bytes32 tradeId,address maker,address taker,address baseToken,address quoteToken,uint256 baseAmount,uint256 quoteAmount,uint256 makerFee,uint256 takerFee,bool isBuy)"
+        );
+
+
+    bytes32 public constant BATCH_TYPEHASH = keccak256("SettlementBatch(bytes32 batchId,bytes32 tradesHash,uint256 timestamp)");
+
 }
+
+// EIP-712：给签名构建“语义骨架”，让钱包读懂业务逻辑
+// 它直击核心痛点：当签名对象是复杂结构化数据（如ERC-20授权、NFT批量交易、链上订单）时，原始签名只能处理纯文本或十六进制字符串，用户根本无法理解自己签了什么。EIP-712的革命性在于，它定义了一套 类型化数据的序列化与哈希规范 ，让签名从“签一串乱码”升级为“签一份可读合同”。
+
+// 其核心是三个组件：
+
+// Domain Separator ：包含链ID、；合约地址、版本号等链上环境信息的结构体，确保签名绑定到特定合约和链
+// Primary Type ：用户要签名的业务数据结构（如 Order 、 Permit ），需明确定义每个字段的类型（ uint256 、 address 、 string ）和顺序；
+// Typed Data ：具体的业务数据实例，如 {maker: "0x...", taker: "0x...", price: 1000} 。
+// 整个签名过程分三步：
+
+// 第一步：对Domain Separator进行EIP-712特定哈希（ keccak256(encode(Domain)) ）；
+// 第二步：对Primary Type定义进行类型哈希（ keccak256(type_name ++ "(" ++ field_def ++ ")") ）；
+// 第三步：将Typed Data按类型定义编码后，与Domain Hash和Type Hash拼接，最终哈希签名。
+// 这个设计的威力在于： 钱包可以解析Type Definition，将二进制签名还原为用户可读的字段列表 。比如Uniswap的 Permit 签名，钱包能清晰显示“授权Uniswap Router花费你的USDC，最大额度XXX，有效期至XXXX”。这不再是技术黑箱，而是法律意义上的电子合同。我参与过一个NFT碎片化协议的审计，发现他们最初用 eth_sign 签JSON字符串，用户看到的是 {"tokenIds":[1,2,3],"amounts":[100,200,300]} ，而切换到EIP-712后，钱包直接展示“您正在授权出售NFT #1（100份）、#2（200份）、#3（300份）”，用户确认率提升了47%。这就是语义化带来的信任升级。
+
+

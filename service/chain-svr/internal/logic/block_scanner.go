@@ -11,6 +11,7 @@ import (
 
 	"hybrid-ex/common/consts"
 	"hybrid-ex/common/contracts/erc20"
+	"hybrid-ex/common/contracts/settle"
 	"hybrid-ex/common/contracts/vault"
 	"hybrid-ex/common/dao"
 	"hybrid-ex/common/mq"
@@ -78,14 +79,20 @@ type BlockScanner struct {
 	client *ethclient.Client
 	// filterer Vault 合约日志解析器（abigen 生成）
 	filterer *vault.VaultFilterer
+	// settleFilterer Settle 合约日志解析器（abigen 生成）
+	settleFilterer *settle.SettleFilterer
 	// vaultAddr Vault 合约地址
 	vaultAddr common.Address
+	// settleAddr Settle 合约地址（批量结算事件源）
+	settleAddr common.Address
 	// tokenMap 链上 token 合约地址（小写 hex）→ token 符号
 	tokenMap map[string]string
 	// tokenDecimals 链上 token 合约地址（小写 hex）→ 精度（金额换算 10^-decimals）
 	tokenDecimals map[string]int
 	// depositProducer 充值事件 → balance_flow 主题
 	depositProducer mq.IProducer
+	// settleProducer 批量结算完成 → settle_done 主题
+	settleProducer mq.IProducer
 	// forceProducer 强制提现申请 → force_withdraw 主题
 	forceProducer mq.IProducer
 	// eventIDs 事件名 → 事件 ID（topic0）映射：初始化时从 Vault ABI 解析一次，
@@ -97,7 +104,7 @@ type BlockScanner struct {
 // 组装 Kafka 生产者
 func NewBlockScanner(ctx context.Context, svcCtx *svc.ServiceContext,
 	blockScanDAO dao.BlockScanDAO, tokenDAO dao.TokenDAO) (*BlockScanner, error) {
-	client, filterer, vaultAddr, err := dialChain(ctx, svcCtx.Config.Chain)
+	client, filterer, settleFilterer, vaultAddr, settleAddr, err := dialChain(ctx, svcCtx.Config.Chain)
 	if err != nil {
 		return nil, err
 	}
@@ -113,6 +120,7 @@ func NewBlockScanner(ctx context.Context, svcCtx *svc.ServiceContext,
 		return nil, fmt.Errorf(errKafkaBrokersRequired)
 	}
 	depositProducer, forceProducer := newProducers(svcCtx.Config.Kafka.Brokers)
+	settleProducer := mq.NewKafkaProducer(svcCtx.Config.Kafka.Brokers, consts.TopicSettleDone, &kafka.Hash{})
 	return &BlockScanner{
 		ctx:             ctx,
 		svcCtx:          svcCtx,
@@ -120,31 +128,39 @@ func NewBlockScanner(ctx context.Context, svcCtx *svc.ServiceContext,
 		tokenDAO:        tokenDAO,
 		client:          client,
 		filterer:        filterer,
+		settleFilterer:  settleFilterer,
 		vaultAddr:       vaultAddr,
+		settleAddr:      settleAddr,
 		tokenMap:        tokenMap,
 		tokenDecimals:   tokenDecimals,
 		eventIDs:        eventIDs,
 		depositProducer: depositProducer,
 		forceProducer:   forceProducer,
+		settleProducer:  settleProducer,
 	}, nil
 }
 
 // dialChain 校验链上配置并拨号 RPC，构造 Vault 合约日志解析器
-func dialChain(ctx context.Context, cfg config.ChainConfig) (*ethclient.Client, *vault.VaultFilterer, common.Address, error) {
+func dialChain(ctx context.Context, cfg config.ChainConfig) (*ethclient.Client, *vault.VaultFilterer, *settle.SettleFilterer, common.Address, common.Address, error) {
 	if cfg.RpcUrl == "" || cfg.VaultAddress == "" {
-		return nil, nil, common.Address{}, fmt.Errorf(errChainConfigRequired)
+		return nil, nil, nil, common.Address{}, common.Address{}, fmt.Errorf(errChainConfigRequired)
 	}
 	rpcClient, err := rpc.DialContext(ctx, cfg.RpcUrl)
 	if err != nil {
-		return nil, nil, common.Address{}, fmt.Errorf("eth dial %s: %w", cfg.RpcUrl, err)
+		return nil, nil, nil, common.Address{}, common.Address{}, fmt.Errorf("eth dial %s: %w", cfg.RpcUrl, err)
 	}
 	client := ethclient.NewClient(rpcClient)
 	vaultAddr := common.HexToAddress(cfg.VaultAddress)
 	filterer, err := vault.NewVaultFilterer(vaultAddr, client)
 	if err != nil {
-		return nil, nil, common.Address{}, fmt.Errorf("new vault filterer: %w", err)
+		return nil, nil, nil, common.Address{}, common.Address{}, fmt.Errorf("new vault filterer: %w", err)
 	}
-	return client, filterer, vaultAddr, nil
+	settleAddr := common.HexToAddress(cfg.SettleAddress)
+	settleFilterer, err := settle.NewSettleFilterer(settleAddr, client)
+	if err != nil {
+		return nil, nil, nil, common.Address{}, common.Address{}, fmt.Errorf("new settle filterer: %w", err)
+	}
+	return client, filterer, settleFilterer, vaultAddr, settleAddr, nil
 }
 
 // loadTokenMap 加载 token 地址→符号/精度 映射：零地址内置 NATIVE，再全量加载
@@ -241,7 +257,7 @@ func (s *BlockScanner) scanOnce() {
 	logs, err := s.client.FilterLogs(ctx, ethereum.FilterQuery{
 		FromBlock: big.NewInt(from),
 		ToBlock:   big.NewInt(target),
-		Addresses: []common.Address{s.vaultAddr},
+		Addresses: []common.Address{s.vaultAddr, s.settleAddr},
 	})
 	if err != nil {
 		logc.Errorf(ctx, "block scanner filter logs %d-%d err: %v", from, target, err)
@@ -273,6 +289,11 @@ func (s *BlockScanner) scanOnce() {
 func (s *BlockScanner) handleLog(ctx context.Context, lg *types.Log) error {
 	if len(lg.Topics) == 0 {
 		return nil
+	}
+	// 先按产生日志的合约地址分流：Settle contract 的批量结算事件与 Vault 事件的
+	// topic0 空间互不重叠，但地址分流更直观且可扩展第三个合约
+	if lg.Address == s.settleAddr {
+		return s.handleSettleLog(ctx, lg)
 	}
 	topic0 := lg.Topics[0]
 	switch topic0 {
@@ -416,4 +437,32 @@ func (s *BlockScanner) tokenInfo(addr common.Address) (string, int) {
 		decimals = 18
 	}
 	return symbol, decimals
+}
+
+// handleSettleLog 解析 Settle contract 的批量结算成功事件：
+// BatchSettleEvent(batchId, count) → SettleDoneMessage → settle_done 主题
+// （key=batchId，同一批次的结算消息落同一分区保证顺序）。结算明细靠
+// settle_batch_tab 反查（组批时落库的 batchId → tradeIds 映射）
+func (s *BlockScanner) handleSettleLog(ctx context.Context, lg *types.Log) error {
+	ev, err := s.settleFilterer.ParseBatchSettleEvent(*lg)
+	if err != nil {
+		// Settle 合约的其他事件（updateOperator 等）不在关注范围，跳过
+		return nil
+	}
+	msg := mq.SettleDoneMessage{
+		BatchId:     common.Bytes2Hex(ev.BatchId[:]),
+		Count:       ev.Count.Int64(),
+		TxHash:      lg.TxHash.String(),
+		BlockNumber: int64(lg.BlockNumber),
+	}
+	data, err := json.Marshal(msg)
+	if err != nil {
+		return fmt.Errorf("marshal settle done msg, batchId %s: %w", msg.BatchId, err)
+	}
+	if err := s.settleProducer.SendMessage(ctx, msg.BatchId, data); err != nil {
+		return fmt.Errorf("produce settle done msg, batchId %s: %w", msg.BatchId, err)
+	}
+	logc.Infof(ctx, "batch settle event dispatched, batchId: %v, count: %v, tx: %v",
+		msg.BatchId, msg.Count, msg.TxHash)
+	return nil
 }

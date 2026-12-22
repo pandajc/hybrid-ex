@@ -65,6 +65,10 @@ type KafkaConsumerConfig struct {
 	CancelResultTopic string `json:",default=order_cancel_result"`
 	// CancelResultGroup 取消结果消费组
 	CancelResultGroup string `json:",default=cancel_result_consumer"`
+	// SettleDoneTopic 链上批量结算完成主题（chain-svr 扫描 BatchSettleEvent 产生）
+	SettleDoneTopic string `json:",default=settle_done"`
+	// SettleDoneGroup 结算完成消费组
+	SettleDoneGroup string `json:",default=settle_done_consumer"`
 }
 
 // ClearConfig 清算配置

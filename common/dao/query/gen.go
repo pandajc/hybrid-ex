@@ -20,6 +20,7 @@ var (
 	BalanceFlowTab *balanceFlowTab
 	BlockScanTab   *blockScanTab
 	OrderTab       *orderTab
+	SettleBatchTab *settleBatchTab
 	TokenTab       *tokenTab
 	TradeClearTab  *tradeClearTab
 	TradeTab       *tradeTab
@@ -30,6 +31,7 @@ func SetDefault(db *gorm.DB, opts ...gen.DOOption) {
 	BalanceFlowTab = &Q.BalanceFlowTab
 	BlockScanTab = &Q.BlockScanTab
 	OrderTab = &Q.OrderTab
+	SettleBatchTab = &Q.SettleBatchTab
 	TokenTab = &Q.TokenTab
 	TradeClearTab = &Q.TradeClearTab
 	TradeTab = &Q.TradeTab
@@ -41,6 +43,7 @@ func Use(db *gorm.DB, opts ...gen.DOOption) *Query {
 		BalanceFlowTab: newBalanceFlowTab(db, opts...),
 		BlockScanTab:   newBlockScanTab(db, opts...),
 		OrderTab:       newOrderTab(db, opts...),
+		SettleBatchTab: newSettleBatchTab(db, opts...),
 		TokenTab:       newTokenTab(db, opts...),
 		TradeClearTab:  newTradeClearTab(db, opts...),
 		TradeTab:       newTradeTab(db, opts...),
@@ -53,6 +56,7 @@ type Query struct {
 	BalanceFlowTab balanceFlowTab
 	BlockScanTab   blockScanTab
 	OrderTab       orderTab
+	SettleBatchTab settleBatchTab
 	TokenTab       tokenTab
 	TradeClearTab  tradeClearTab
 	TradeTab       tradeTab
@@ -68,6 +72,7 @@ func (q *Query) clone(db *gorm.DB) *Query {
 		BalanceFlowTab: q.BalanceFlowTab.clone(db),
 		BlockScanTab:   q.BlockScanTab.clone(db),
 		OrderTab:       q.OrderTab.clone(db),
+		SettleBatchTab: q.SettleBatchTab.clone(db),
 		TokenTab:       q.TokenTab.clone(db),
 		TradeClearTab:  q.TradeClearTab.clone(db),
 		TradeTab:       q.TradeTab.clone(db),
@@ -88,6 +93,7 @@ func (q *Query) ReplaceDB(db *gorm.DB) *Query {
 		BalanceFlowTab: q.BalanceFlowTab.replaceDB(db),
 		BlockScanTab:   q.BlockScanTab.replaceDB(db),
 		OrderTab:       q.OrderTab.replaceDB(db),
+		SettleBatchTab: q.SettleBatchTab.replaceDB(db),
 		TokenTab:       q.TokenTab.replaceDB(db),
 		TradeClearTab:  q.TradeClearTab.replaceDB(db),
 		TradeTab:       q.TradeTab.replaceDB(db),
@@ -98,6 +104,7 @@ type queryCtx struct {
 	BalanceFlowTab *balanceFlowTabDo
 	BlockScanTab   *blockScanTabDo
 	OrderTab       *orderTabDo
+	SettleBatchTab *settleBatchTabDo
 	TokenTab       *tokenTabDo
 	TradeClearTab  *tradeClearTabDo
 	TradeTab       *tradeTabDo
@@ -108,6 +115,7 @@ func (q *Query) WithContext(ctx context.Context) *queryCtx {
 		BalanceFlowTab: q.BalanceFlowTab.WithContext(ctx),
 		BlockScanTab:   q.BlockScanTab.WithContext(ctx),
 		OrderTab:       q.OrderTab.WithContext(ctx),
+		SettleBatchTab: q.SettleBatchTab.WithContext(ctx),
 		TokenTab:       q.TokenTab.WithContext(ctx),
 		TradeClearTab:  q.TradeClearTab.WithContext(ctx),
 		TradeTab:       q.TradeTab.WithContext(ctx),

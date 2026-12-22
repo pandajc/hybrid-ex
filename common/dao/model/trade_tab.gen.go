@@ -32,6 +32,7 @@ type TradeTab struct {
 	CreatedAt    time.Time       `gorm:"column:created_at;not null" json:"created_at"`
 	UpdatedAt    time.Time       `gorm:"column:updated_at;not null" json:"updated_at"`
 	LastError    string          `gorm:"column:last_error;not null" json:"last_error"`
+	SettleStatus int16           `gorm:"column:settle_status;not null;comment:链上结算状态：0 未结算（清算完成待上链）1 链上已结算（终态）" json:"settle_status"` // 链上结算状态：0 未结算（清算完成待上链）1 链上已结算（终态）
 }
 
 // TableName TradeTab's table name
