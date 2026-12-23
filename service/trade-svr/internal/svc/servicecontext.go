@@ -7,6 +7,7 @@ import (
 
 	"hybrid-ex/common/dao"
 	"hybrid-ex/common/lua"
+	"hybrid-ex/common/tradesig"
 	"hybrid-ex/service/trade-svr/internal/config"
 
 	"github.com/zeromicro/go-zero/core/stores/redis"
@@ -20,6 +21,8 @@ type ServiceContext struct {
 	Rdb    *redis.Redis
 	// Db 全局数据库连接（gorm）
 	Db *gorm.DB
+	// SigSigner 用户下单/撤单 EIP-712 验签器（域参数来自 Config.Sig）
+	SigSigner *tradesig.Signer
 }
 
 func NewServiceContext(c *config.Config) (*ServiceContext, error) {
@@ -35,9 +38,19 @@ func NewServiceContext(c *config.Config) (*ServiceContext, error) {
 	if err != nil {
 		return nil, fmt.Errorf("new db: %w", err)
 	}
+	sigSigner, err := tradesig.NewSigner(tradesig.Config{
+		ChainID:       c.Sig.ChainID,
+		VaultAddr:     c.Sig.VaultAddr,
+		DomainName:    c.Sig.DomainName,
+		DomainVersion: c.Sig.DomainVersion,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("new sig signer: %w", err)
+	}
 	return &ServiceContext{
-		Config: *c,
-		Rdb:    rdb,
-		Db:     db,
+		Config:    *c,
+		Rdb:       rdb,
+		Db:        db,
+		SigSigner: sigSigner,
 	}, nil
 }

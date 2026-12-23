@@ -257,7 +257,17 @@ func TestClearTrade(t *testing.T) {
 	soldKey := fmt.Sprintf(consts.RedisKeyBalance, user, "TOKENA")
 	boughtKey := fmt.Sprintf(consts.RedisKeyBalance, user, "TOKENC")
 	freezeKey := fmt.Sprintf(consts.RedisKeyOrder, user, "order1")
-	t.Cleanup(func() { _, _ = rdb.DoCtx(ctx, "del", soldKey, boughtKey, freezeKey) })
+	userPendingKey := fmt.Sprintf(consts.RedisKeyUserPending, user)
+	globalPendingKey := consts.RedisKeyGlobalPending
+	t.Cleanup(func() {
+		_, _ = rdb.DoCtx(ctx, "del", soldKey, boughtKey, freezeKey, userPendingKey, globalPendingKey)
+	})
+	// 模拟 create_order 已把冻结总额 9 计入占用计数（6+3）
+	for _, k := range []string{userPendingKey, globalPendingKey} {
+		if _, err := rdb.DoCtx(ctx, "set", k, scaled("9")); err != nil {
+			t.Fatalf("init pending counter: %v", err)
+		}
+	}
 
 	// 卖出侧：settled_frozen=6（settled_available=4）、pending_frozen=3
 	if err := Deposit(ctx, rdb, soldKey, FieldSettledAvailable, decimal.NewFromFloat(10), "d1", testIdemTTL); err != nil {
@@ -279,6 +289,7 @@ func TestClearTrade(t *testing.T) {
 
 	// 清算#1：卖4（全部从settled_frozen扣），买净额2.5
 	if err := ClearTrade(ctx, rdb, soldKey, boughtKey, freezeKey,
+		userPendingKey, globalPendingKey,
 		decimal.NewFromFloat(4), decimal.NewFromFloat(2.5), "t1", testIdemTTL); err != nil {
 		t.Fatalf("clear trade 1: %v", err)
 	}
@@ -294,6 +305,7 @@ func TestClearTrade(t *testing.T) {
 
 	// 清算#2：卖4 → settled_frozen 只有2，剩下2从pending_frozen扣
 	if err := ClearTrade(ctx, rdb, soldKey, boughtKey, freezeKey,
+		userPendingKey, globalPendingKey,
 		decimal.NewFromFloat(4), decimal.NewFromFloat(1.5), "t2", testIdemTTL); err != nil {
 		t.Fatalf("clear trade 2: %v", err)
 	}
@@ -312,6 +324,7 @@ func TestClearTrade(t *testing.T) {
 
 	// 幂等重放：同一 tradeKey 重复清算，余额不变
 	if err := ClearTrade(ctx, rdb, soldKey, boughtKey, freezeKey,
+		userPendingKey, globalPendingKey,
 		decimal.NewFromFloat(4), decimal.NewFromFloat(1.5), "t2", testIdemTTL); err != nil {
 		t.Fatalf("clear trade replay: %v", err)
 	}
@@ -321,16 +334,25 @@ func TestClearTrade(t *testing.T) {
 
 	// 超额清算失败，余额不变；同 tradeKey 改小金额重试成功
 	err := ClearTrade(ctx, rdb, soldKey, boughtKey, freezeKey,
+		userPendingKey, globalPendingKey,
 		decimal.NewFromFloat(100), decimal.NewFromFloat(1), "t3", testIdemTTL)
 	if !errors.Is(err, ErrInsufficientBalance) {
 		t.Fatalf("want ErrInsufficientBalance, got %v", err)
 	}
 	if err := ClearTrade(ctx, rdb, soldKey, boughtKey, freezeKey,
+		userPendingKey, globalPendingKey,
 		decimal.NewFromFloat(1), decimal.NewFromFloat(0.5), "t3", testIdemTTL); err != nil {
 		t.Fatalf("clear trade retry same idem: %v", err)
 	}
 	if got := hgetString(t, rdb, boughtKey, FieldPendingAvailable); got != scaled("4.5") {
 		t.Errorf("bought pending_available = %q, want 4.5", got)
+	}
+	// pending 占用计数：create 计 9，清算 #1/#2 各扣 4、#3 扣 1 → 0
+	if got := getString(t, rdb, userPendingKey); got != scaled("0") {
+		t.Errorf("user pending counter = %q, want 0", got)
+	}
+	if got := getString(t, rdb, globalPendingKey); got != scaled("0") {
+		t.Errorf("global pending counter = %q, want 0", got)
 	}
 }
 

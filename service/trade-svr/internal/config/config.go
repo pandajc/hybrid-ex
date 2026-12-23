@@ -17,6 +17,46 @@ type Config struct {
 	Kafka KafkaConsumerConfig
 	// Clear 成交清算配置（费率、幂等 TTL、补偿扫描参数）
 	Clear ClearConfig
+	// Sig 用户下单/撤单 EIP-712 签名验签域配置
+	Sig SigConfig
+	// Reconcile 订单对账配置（DB ↔ Redis 一致性扫描）
+	Reconcile ReconcileConfig
+}
+
+// ReconcileConfig 订单对账配置：比对 order_tab 与 Redis 订单记录/冻结记录的
+// 一致性，差异持续超过 Grace 打告警日志。告警只打日志（本项目无外发通道）。
+// 扫描模型：每轮只扫游标增量 + 可疑单复查，Window 仅用于启动首扫与周期兜底
+type ReconcileConfig struct {
+	// Enabled 是否启用对账
+	Enabled bool `json:",default=true"`
+	// Interval 扫描周期（每轮工作量 ∝ 间隔内变化量，与窗口大小无关）
+	Interval time.Duration `json:",default=30s"`
+	// Window 回看窗口：启动首扫与兜底回扫的范围（覆盖 Redis 重启丢数据场景）
+	Window time.Duration `json:",default=5m"`
+	// FullScanInterval 兜底全窗口回扫间隔（防游标边界缝隙，如 updated_at 回拨）
+	FullScanInterval time.Duration `json:",default=10m"`
+	// Grace 差异持续超过该时长才告警（滤掉清算/取消并发竞态的瞬时差异）
+	Grace time.Duration `json:",default=60s"`
+	// ScanBatch 增量扫描单批行数
+	ScanBatch int `json:",default=500"`
+	// MaxAlertPerRound 单轮告警条数上限（防日志刷屏，超出部分下轮再报）
+	MaxAlertPerRound int `json:",default=20"`
+	// OutboxDepthAlert outbox pending list 深度告警阈值：长时间积压说明投递
+	// 链路异常，也是「订单只存在 Redis、永远到不了 DB」盲区的唯一间接信号
+	OutboxDepthAlert int `json:",default=500"`
+}
+
+// SigConfig 用户签名验签域参数（common/tradesig）：签名域 = name + version +
+// chainId + verifyingContract(vault)，任一项与签名客户端不一致即验签失败
+type SigConfig struct {
+	// ChainID 链 ID（本地 anvil 为 31337）
+	ChainID int64 `json:",default=31337"`
+	// VaultAddr Vault 合约地址（每次部署后更新，见 contracts/script/Deploy.s.sol 输出）
+	VaultAddr string
+	// DomainName 域名覆盖，空串用默认 hybrid-ex
+	DomainName string `json:",optional"`
+	// DomainVersion 版本覆盖，空串用默认 1.0
+	DomainVersion string `json:",optional"`
 }
 
 // TradeConfig 交易配置
@@ -28,6 +68,14 @@ type TradeConfig struct {
 	ShardID string `json:",default=0"`
 	// FromSettled 冻结余额优先使用 settled_available，不够再扣 pending_available
 	FromSettled bool `json:",default=true"`
+	// MaxOpenOrders 单用户最大挂单数（create_order 限额检查），0 不限制；
+	// 挂单集合与 pending 占用计数的维护不受该开关影响，恒为开启
+	MaxOpenOrders int64 `json:",default=0"`
+	// UserPendingLimit 单用户 pending 冻结占用限额（人读十进制串，Lua 侧转 scale 整数），
+	// "0" 不限制
+	UserPendingLimit string `json:",default=0"`
+	// GlobalPendingLimit 全局 pending 冻结占用限额，"0" 不限制
+	GlobalPendingLimit string `json:",default=0"`
 }
 
 // DBConfig 订单 PostgreSQL 配置，DDL 见 service/trade-svr/sql/order.sql

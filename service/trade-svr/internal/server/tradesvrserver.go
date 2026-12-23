@@ -17,13 +17,15 @@ import (
 type TradeSvrServer struct {
 	svcCtx   *svc.ServiceContext
 	tradeDAO dao.TradeDAO
+	batchDAO dao.SettleBatchDAO
 	trade_svr.UnimplementedTradeSvrServer
 }
 
-func NewTradeSvrServer(svcCtx *svc.ServiceContext, tradeDAO dao.TradeDAO) *TradeSvrServer {
+func NewTradeSvrServer(svcCtx *svc.ServiceContext, tradeDAO dao.TradeDAO, batchDAO dao.SettleBatchDAO) *TradeSvrServer {
 	return &TradeSvrServer{
 		svcCtx:   svcCtx,
 		tradeDAO: tradeDAO,
+		batchDAO: batchDAO,
 	}
 }
 
@@ -48,8 +50,8 @@ func (s *TradeSvrServer) GetRecentTrades(ctx context.Context, in *trade_svr.Rece
 	return l.GetRecentTrades(in)
 }
 
-// GetRecentSettlements 最近链上结算（上链未实现，当前由 trade-svr 生成 mock）
+// GetRecentSettlements 最近链上结算（settle_batch_tab 关联 trade_tab 真实数据）
 func (s *TradeSvrServer) GetRecentSettlements(ctx context.Context, in *trade_svr.RecentSettlementsReq) (*trade_svr.RecentSettlementsResp, error) {
-	l := logic.NewGetRecentSettlementsLogic(ctx, s.svcCtx, s.tradeDAO)
+	l := logic.NewGetRecentSettlementsLogic(ctx, s.svcCtx, s.tradeDAO, s.batchDAO)
 	return l.GetRecentSettlements(in)
 }

@@ -20,16 +20,22 @@ import (
 	"hybrid-ex/common/consts"
 	"hybrid-ex/common/dao"
 	"hybrid-ex/common/lua"
+	"hybrid-ex/common/tradesig"
 	"hybrid-ex/service/trade-svr/tradesvrclient"
 )
 
 // 阶段间共享的固定标识（不带 runID，跨阶段/跨重启可复用）
 const (
-	restoreAlice   = "TEST_WALLET_RESTORE_ALICE"
-	restoreBob     = "TEST_WALLET_RESTORE_BOB"
 	restoreSellKey = "TEST:restore:sell_order_id"
 	// restorePrice 由 Phase1 运行时动态取盘口夹缝价（固定 60000 会与 seed 盘口价位
 	// 撞车，成交对被 seed 挂单干扰）；Phase2 断言从 trade 行反读，不再依赖常量
+)
+
+// 阶段间共享的钱包：名字固定 → 地址/私钥确定（跨进程派生一致，Phase2 可用同一
+// 私钥为 Phase1 的挂单签名撤单）
+var (
+	restoreAliceKey, restoreAlice = mustTestWallet("RESTORE_ALICE")
+	restoreBobKey, restoreBob     = mustTestWallet("RESTORE_BOB")
 )
 
 func TestSnapshotRestorePhase1_MakeRestingOrder(t *testing.T) {
@@ -47,7 +53,7 @@ func TestSnapshotRestorePhase1_MakeRestingOrder(t *testing.T) {
 	// 挂单价取盘口夹缝中点（高于买盘/低于卖盘）→ 不与现存挂单成交，留在订单簿等待快照；
 	// 价格同时写入 redis 供 Phase2 断言（跨重启传递）
 	restorePrice := uniquePrice(t, rdb)
-	createOrder(t, ctx, cli, restoreAlice, sellOrderId, "sell", restorePrice, "2", uint64(time.Now().UnixNano()))
+	createOrder(t, ctx, cli, restoreAliceKey, sellOrderId, "sell", restorePrice, "2", uint64(time.Now().UnixNano()))
 
 	// 等快照记录该挂单：asks 里出现该价格档位
 	waitFor(t, 20*time.Second, "snapshot with resting ask "+restorePrice, func() (bool, error) {
@@ -102,11 +108,12 @@ func TestSnapshotRestorePhase2_TradeAfterRestart(t *testing.T) {
 	deposit(t, ctx, rdb, restoreBob, "TOKENB", mustDecimal("200000"), "P2_"+runID)
 	// 买 1 @ 挂单价：应与恢复回来的挂单成交（taker 吃 1，maker 剩 1）
 	defer func() {
-		// 残单清理：Phase1 挂 2 个只成交 1 个，剩余 1 个挂在簿上会污染后续 seed 的盘口
+		// 残单清理（尽力，带签名）：Phase1 挂 2 个只成交 1 个，剩余 1 个挂在簿上会污染后续 seed 的盘口
 		mctx := metadata.NewOutgoingContext(ctx, metadata.Pairs("wallet", restoreAlice))
-		_, _ = cli.CancelOrder(mctx, &tradesvrclient.CancelOrderRequest{OrderId: sellOrderId})
+		sigA, _ := testSigClient.SignCancel(restoreAliceKey, tradesig.CancelParams{Wallet: restoreAlice, OrderID: sellOrderId})
+		_, _ = cli.CancelOrder(mctx, &tradesvrclient.CancelOrderRequest{OrderId: sellOrderId, Signature: sigA})
 	}()
-	createOrder(t, ctx, cli, restoreBob, buyOrderId, "buy", restorePriceStr, "1", uint64(time.Now().UnixNano()))
+	createOrder(t, ctx, cli, restoreBobKey, buyOrderId, "buy", restorePriceStr, "1", uint64(time.Now().UnixNano()))
 
 	// 断言成交产生，且 maker 正是阶段1 那笔（重启前挂的、从快照恢复回来的挂单）
 	var trade *dao.Trade

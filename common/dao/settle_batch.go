@@ -28,6 +28,11 @@ type SettleBatchDAO interface {
 	MarkSubmitted(ctx context.Context, batchId string, txHash string) error
 	// MarkFailed 批次置为失败（tx revert 终态，告警人工排查；仅待提交状态更新）
 	MarkFailed(ctx context.Context, batchId string, txHash string) error
+	// MarkConfirmed 回填链上确认时间（settle_done 消费侧收到 BatchSettleEvent 后写入，
+	// 毫秒时间戳；重复事件重复写入同值，幂等）
+	MarkConfirmed(ctx context.Context, batchId string, settledAtMs int64) error
+	// FindByBatchIds 按批次 ID 列表批量查询（结算展示关联 tx hash 与确认时间用）
+	FindByBatchIds(ctx context.Context, batchIds []string) ([]*SettleBatch, error)
 }
 
 type settleBatchDAO struct {
@@ -80,6 +85,29 @@ func (d *settleBatchDAO) updateStatus(ctx context.Context, batchId string, statu
 			"tx_hash": txHash,
 		})
 	return res.Error
+}
+
+// MarkConfirmed 回填链上确认时间（毫秒）。重复结算事件重复写入同值，幂等
+func (d *settleBatchDAO) MarkConfirmed(ctx context.Context, batchId string, settledAtMs int64) error {
+	res := d.db.WithContext(ctx).
+		Model(&SettleBatch{}).
+		Where("batch_id = ?", batchId).
+		Update("settled_at", settledAtMs)
+	return res.Error
+}
+
+// FindByBatchIds 按 batchId 列表批量查询
+func (d *settleBatchDAO) FindByBatchIds(ctx context.Context, batchIds []string) ([]*SettleBatch, error) {
+	if len(batchIds) == 0 {
+		return nil, nil
+	}
+	var batches []*SettleBatch
+	if err := d.db.WithContext(ctx).
+		Where("batch_id IN ?", batchIds).
+		Find(&batches).Error; err != nil {
+		return nil, err
+	}
+	return batches, nil
 }
 
 // ParseSettleBatchTradeIds 解析 settle_batch_tab.trade_ids（JSONB）为成交 ID 列表

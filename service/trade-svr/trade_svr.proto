@@ -18,10 +18,13 @@ message CreateOrderRequest {
   string market = 2;    // 必填
   string side = 3;      // buy / sell
   string type = 4;      // limit / market
-  string price = 5;     // limit 单必填
+  string price = 5;     // limit 单必填；入签为原始字符串，市价单为空串
   string amount = 6;    // 必填
   uint64 nonce = 7;     // 必填
-  string signature = 8; // 必填
+  // 必填：Order(orderId, wallet, market, side, type, price, amount, nonce, expireAt)
+  // 的 EIP-712 签名（common/tradesig），服务端从签名恢复地址与 metadata wallet 比对
+  string signature = 8;
+  // 签名过期时间（unix 秒），0 = 永不过期；入签字段，过期即拒绝
   int64 expire_at = 9;
 }
 
@@ -34,6 +37,9 @@ message CreateOrderResponse {
 // wallet 不在消息中传递,从 gRPC metadata(context)中获取
 message CancelOrderRequest {
   string order_id = 1;  // 必填
+  // 必填：CancelOrder(wallet, orderId) 的 EIP-712 签名（common/tradesig），
+  // 服务端从签名恢复地址与 metadata wallet 比对
+  string signature = 2;
 }
 
 message CancelOrderResponse {
@@ -81,6 +87,6 @@ service Trade_svr {
   rpc CancelOrder(CancelOrderRequest) returns(CancelOrderResponse);
   // GetRecentTrades 最近成交流水（trade_tab 按 trade_time 降序）
   rpc GetRecentTrades(RecentTradesReq) returns(RecentTradesResp);
-  // GetRecentSettlements 最近链上结算（上链未实现，当前由 trade-svr 生成 mock）
+  // GetRecentSettlements 最近链上结算（settle_batch_tab 关联 trade_tab 真实数据）
   rpc GetRecentSettlements(RecentSettlementsReq) returns(RecentSettlementsResp);
 }

@@ -4,7 +4,7 @@
 // 充值(lua.Deposit，链上入金入口未实现前的正确做法) → trade-svr CreateOrder
 // 下单(gRPC) → relay → 撮合 → 成交 → 清算。严禁绕过接口直接向 Kafka 投递消息。
 //
-// 前置：redis/PG/kafka 已启动，trade-svr(127.0.0.1:8082)、match-svr 已运行；
+// 前置：redis/PG/kafka 已启动，trade-svr(127.0.0.1:8182)、match-svr 已运行；
 // 环境已清空（PG 业务表、Redis ex:*、Kafka topic 重建）。
 //
 // 运行：go test -tags integration ./tests/integration/ -v -run TestSeedVisualization -count=1
@@ -12,6 +12,7 @@ package integration
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"fmt"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"hybrid-ex/common/consts"
 	"hybrid-ex/common/dao"
 	"hybrid-ex/common/lua"
+	"hybrid-ex/common/tradesig"
 	"hybrid-ex/service/trade-svr/tradesvrclient"
 
 	"google.golang.org/grpc/metadata"
@@ -28,9 +30,9 @@ import (
 
 // seed 钱包固定命名（TEST_ 前缀，一眼可识别）；Deposit 幂等键用钱包+token 固定，
 // 重复跑测试不重复充值；订单号带 runID 防重放
-const (
-	seedSeller = testWalletPrefix + "SEED_SELLER"
-	seedBuyer  = testWalletPrefix + "SEED_BUYER"
+var (
+	seedSellerKey, seedSeller = mustTestWallet("SEED_SELLER")
+	seedBuyerKey, seedBuyer   = mustTestWallet("SEED_BUYER")
 )
 
 func TestSeedVisualization(t *testing.T) {
@@ -61,15 +63,16 @@ func TestSeedVisualization(t *testing.T) {
 	// 卖侧 5 档：60000(2单) / 60050 / 60100 / 60150 / 60200
 	// 买侧 4 档：59900(2单) / 59850 / 59800 / 59750
 	type level struct {
+		key                         *ecdsa.PrivateKey
 		wallet, side, price, amount string
 		count                       int
 	}
 	levels := []level{
-		{seedSeller, "sell", "60000", "1.0", 2}, {seedSeller, "sell", "60050", "1.8", 1},
-		{seedSeller, "sell", "60100", "2.2", 1}, {seedSeller, "sell", "60150", "0.6", 1},
-		{seedSeller, "sell", "60200", "4.0", 1},
-		{seedBuyer, "buy", "59900", "2.0", 2}, {seedBuyer, "buy", "59850", "2.5", 1},
-		{seedBuyer, "buy", "59800", "0.5", 1}, {seedBuyer, "buy", "59750", "3.2", 1},
+		{seedSellerKey, seedSeller, "sell", "60000", "1.0", 2}, {seedSellerKey, seedSeller, "sell", "60050", "1.8", 1},
+		{seedSellerKey, seedSeller, "sell", "60100", "2.2", 1}, {seedSellerKey, seedSeller, "sell", "60150", "0.6", 1},
+		{seedSellerKey, seedSeller, "sell", "60200", "4.0", 1},
+		{seedBuyerKey, seedBuyer, "buy", "59900", "2.0", 2}, {seedBuyerKey, seedBuyer, "buy", "59850", "2.5", 1},
+		{seedBuyerKey, seedBuyer, "buy", "59800", "0.5", 1}, {seedBuyerKey, seedBuyer, "buy", "59750", "3.2", 1},
 	}
 	nonce := uint64(time.Now().UnixNano())
 	var restingIds []string
@@ -77,7 +80,7 @@ func TestSeedVisualization(t *testing.T) {
 		for j := 0; j < lv.count; j++ {
 			oid := fmt.Sprintf("%sSEED_%s_%s_%s_%d_%d", testOrderPrefix, lv.side, lv.price, runID, i, j)
 			nonce++
-			createOrder(t, ctx, cli, lv.wallet, oid, lv.side, lv.price, lv.amount, nonce)
+			createOrder(t, ctx, cli, lv.key, oid, lv.side, lv.price, lv.amount, nonce)
 			restingIds = append(restingIds, oid)
 		}
 	}
@@ -106,6 +109,19 @@ func TestSeedVisualization(t *testing.T) {
 	nonce++
 	takerOrderId := fmt.Sprintf("%sSEED_MARKET_BUY_%s", testOrderPrefix, runID)
 	rpcCtx := metadata.NewOutgoingContext(ctx, metadata.Pairs("wallet", seedBuyer))
+	marketSig, sigErr := testSigClient.SignOrder(seedBuyerKey, tradesig.OrderParams{
+		OrderID:   takerOrderId,
+		Wallet:    seedBuyer,
+		Market:    testMarket,
+		Side:      "buy",
+		OrderType: "market",
+		Price:     "",
+		Amount:    "90000",
+		Nonce:     nonce,
+	})
+	if sigErr != nil {
+		t.Fatalf("sign market order: %v", sigErr)
+	}
 	if _, err := cli.CreateOrder(rpcCtx, &tradesvrclient.CreateOrderRequest{
 		OrderId:   takerOrderId,
 		Market:    testMarket,
@@ -114,7 +130,7 @@ func TestSeedVisualization(t *testing.T) {
 		Price:     "",
 		Amount:    "90000",
 		Nonce:     nonce,
-		Signature: "TEST_SIGNATURE",
+		Signature: marketSig,
 	}); err != nil {
 		t.Fatalf("create market order: %v", err)
 	}

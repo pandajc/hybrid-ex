@@ -454,6 +454,8 @@ func (s *BlockScanner) handleSettleLog(ctx context.Context, lg *types.Log) error
 		Count:       ev.Count.Int64(),
 		TxHash:      lg.TxHash.String(),
 		BlockNumber: int64(lg.BlockNumber),
+		// 事件 timestamp = 结算交易所在块的链上时间（秒），转毫秒供展示层取真实结算时间
+		TimestampMs: ev.Timestamp.Int64() * 1000,
 	}
 	data, err := json.Marshal(msg)
 	if err != nil {

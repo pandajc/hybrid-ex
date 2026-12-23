@@ -5,22 +5,26 @@
 //
 // 前置条件：
 //  1. redis(6379)、PostgreSQL(5432)、kafka(9092) 已启动，match_trade 主题已创建
-//  2. trade-svr(127.0.0.1:8082) 与 match-svr 已运行（Markets 含 TOKENA-TOKENB）
+//  2. trade-svr(127.0.0.1:8182) 与 match-svr 已运行（Markets 含 TOKENA-TOKENB）
 //
 // 运行：go test -tags integration ./tests/integration/ -v -run TestOrderToTradeChain -count=1
 package integration
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"fmt"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"hybrid-ex/common/consts"
 	"hybrid-ex/common/dao"
 	"hybrid-ex/common/lua"
+	"hybrid-ex/common/tradesig"
 
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/shopspring/decimal"
 	"github.com/zeromicro/go-zero/core/stores/redis"
 	"github.com/zeromicro/go-zero/zrpc"
@@ -45,7 +49,7 @@ func newRdb(t *testing.T) *redis.Redis {
 func newTradeClient(t *testing.T) tradesvrclient.TradeSvr {
 	t.Helper()
 	cli := zrpc.MustNewClient(zrpc.RpcClientConf{
-		Endpoints: []string{"127.0.0.1:8082"},
+		Endpoints: []string{"127.0.0.1:8182"},
 		NonBlock:  true,
 	})
 	return tradesvrclient.NewTradeSvr(cli)
@@ -62,10 +66,26 @@ func deposit(t *testing.T, ctx context.Context, rdb *redis.Redis, wallet, token 
 	}
 }
 
-// createOrder 调 trade-svr 下单（wallet 走 gRPC metadata）
+// createOrder 调 trade-svr 下单（wallet 走 gRPC metadata，请求带 EIP-712 签名，
+// 服务端验签失败将拒绝；expireAt=0 永不过期）
 func createOrder(t *testing.T, ctx context.Context, cli tradesvrclient.TradeSvr,
-	wallet, orderId, side, price, amount string, nonce uint64) {
+	key *ecdsa.PrivateKey, orderId, side, price, amount string, nonce uint64) {
 	t.Helper()
+	wallet := walletOfKey(key)
+	params := tradesig.OrderParams{
+		OrderID:   orderId,
+		Wallet:    wallet,
+		Market:    testMarket,
+		Side:      side,
+		OrderType: "limit",
+		Price:     price,
+		Amount:    amount,
+		Nonce:     nonce,
+	}
+	sig, err := testSigClient.SignOrder(key, params)
+	if err != nil {
+		t.Fatalf("sign order %s: %v", orderId, err)
+	}
 	rpcCtx := metadata.NewOutgoingContext(ctx, metadata.Pairs("wallet", wallet))
 	resp, err := cli.CreateOrder(rpcCtx, &tradesvrclient.CreateOrderRequest{
 		OrderId:   orderId,
@@ -75,7 +95,7 @@ func createOrder(t *testing.T, ctx context.Context, cli tradesvrclient.TradeSvr,
 		Price:     price,
 		Amount:    amount,
 		Nonce:     nonce,
-		Signature: "TEST_SIGNATURE",
+		Signature: sig,
 	})
 	if err != nil {
 		t.Fatalf("create order %s: %v", orderId, err)
@@ -105,6 +125,40 @@ func waitFor(t *testing.T, timeout time.Duration, what string, cond func() (bool
 func mustDecimal(s string) decimal.Decimal {
 	d, _ := decimal.NewFromString(s)
 	return d
+}
+
+// testSigVaultAddr 与 trade-svr etc/tradesvr.yaml 的 Sig.VaultAddr 保持同步，
+// 合约重新部署后两处一起更新（contracts/script/Deploy.s.sol 输出）
+const testSigVaultAddr = "0xDc64a140Aa3E981100a9becA4E685f962f0cF6C9"
+
+// testSigClient 测试签名器（域参数与服务端配置一致，否则验签必失败）
+var testSigClient = mustTestSigSigner()
+
+func mustTestSigSigner() *tradesig.Signer {
+	s, err := tradesig.NewSigner(tradesig.Config{ChainID: 31337, VaultAddr: testSigVaultAddr})
+	if err != nil {
+		panic("test sig signer invalid: " + err.Error())
+	}
+	return s
+}
+
+// mustTestWallet 按名字确定性派生测试钱包（私钥 + 小写 hex 地址）。wallet 必须
+// 是合法 EVM 地址：下单/撤单按 EIP-712 签名恢复地址验签，占位字符串不再可用。
+// 名字固定 → 地址固定（Redis 余额键稳定）；带 runID 的名字每轮产生新钱包
+func mustTestWallet(name string) (*ecdsa.PrivateKey, string) {
+	for i := 0; i < 64; i++ {
+		hash := crypto.Keccak256([]byte("TEST_WALLET_KEY_" + name + "_" + strconv.Itoa(i)))
+		key, err := crypto.ToECDSA(hash)
+		if err == nil {
+			return key, strings.ToLower(crypto.PubkeyToAddress(key.PublicKey).Hex())
+		}
+	}
+	panic("derive test wallet " + name + ": exhausted retry")
+}
+
+// walletOfKey 从私钥取小写 hex 地址
+func walletOfKey(key *ecdsa.PrivateKey) string {
+	return strings.ToLower(crypto.PubkeyToAddress(key.PublicKey).Hex())
 }
 
 // hgetDecimal 读取 hash 字段的 token 金额：Redis 余额字段是 scale 10^8 整数字符串
@@ -144,8 +198,8 @@ func TestOrderToTradeChain(t *testing.T) {
 
 	// 每轮独立 runID：钱包/订单号不与历史轮次重叠，余额可做绝对值断言
 	runID := strconv.FormatInt(time.Now().UnixNano(), 10)
-	alice := testWalletPrefix + "ALICE_" + runID
-	bob := testWalletPrefix + "BOB_" + runID
+	aliceKey, alice := mustTestWallet("ALICE_" + runID)
+	bobKey, bob := mustTestWallet("BOB_" + runID)
 	sellOrderId := testOrderPrefix + "SELL_" + runID
 	buyOrderId := testOrderPrefix + "BUY_" + runID
 
@@ -172,8 +226,8 @@ func TestOrderToTradeChain(t *testing.T) {
 
 	// ===== 2. 下单：alice 限价卖 1 TOKENA @ 50000（maker），bob 限价买 1 TOKENA @ 50000（taker）=====
 	// outbox 全局队列 FIFO + 撮合单分区顺序消费：maker 先入簿，taker 后到必成交
-	createOrder(t, ctx, cli, alice, sellOrderId, "sell", price, "1", uint64(time.Now().UnixNano()))
-	createOrder(t, ctx, cli, bob, buyOrderId, "buy", price, "1", uint64(time.Now().UnixNano()))
+	createOrder(t, ctx, cli, aliceKey, sellOrderId, "sell", price, "1", uint64(time.Now().UnixNano()))
+	createOrder(t, ctx, cli, bobKey, buyOrderId, "buy", price, "1", uint64(time.Now().UnixNano()))
 
 	// ===== 3. 等 outbox relay 落库 order_tab（两行）=====
 	waitFor(t, 15*time.Second, "order_tab rows", func() (bool, error) {

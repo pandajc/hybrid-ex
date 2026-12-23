@@ -1,15 +1,15 @@
 Name: apisvr.api
 Host: 0.0.0.0
-Port: 8081
+Port: 8181
 
 # 撮合服务 gRPC 直连（无注册中心）
 MatchSvrRpc:
   Endpoints:
-    - 127.0.0.1:8083
+    - 127.0.0.1:8183
   NonBlock: true
 
 # 交易清算服务 gRPC 直连
 TradeSvrRpc:
   Endpoints:
-    - 127.0.0.1:8082
+    - 127.0.0.1:8182
   NonBlock: true

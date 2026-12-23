@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"time"
 
+	"hybrid-ex/common/consts"
 	"hybrid-ex/common/contracts/settle"
 	"hybrid-ex/common/dao"
 
@@ -94,6 +95,22 @@ func (s *SettlementScanner) buildBatch(batchId string, list []TradeSettlement) (
 		if err != nil {
 			return settle.SettleSettlementBatch{}, fmt.Errorf("trade %d quote amount: %w", t.TradeID, err)
 		}
+		// 费用与链下清算同口径：各边从收到的 token 中扣（合约按 isBuy 推导费用 token），
+		// 金额取清算时固化的 maker_fee/taker_fee；换算精度按各边收到 token
+		isBuy := consts.OrderSide(t.MakerSide) == consts.OrderSideBid
+		makerFeeDecimals, takerFeeDecimals := quoteDecimals, baseDecimals
+		if isBuy {
+			makerFeeDecimals = baseDecimals  // maker 买收 base
+			takerFeeDecimals = quoteDecimals // taker 卖收 quote
+		}
+		makerFee, err := chainAmount(t.MakerFee, makerFeeDecimals)
+		if err != nil {
+			return settle.SettleSettlementBatch{}, fmt.Errorf("trade %d maker fee: %w", t.TradeID, err)
+		}
+		takerFee, err := chainAmount(t.TakerFee, takerFeeDecimals)
+		if err != nil {
+			return settle.SettleSettlementBatch{}, fmt.Errorf("trade %d taker fee: %w", t.TradeID, err)
+		}
 		trades = append(trades, settle.SettleTrade{
 			TradeId:     settle.TradeIDToBytes32(t.TradeID),
 			Maker:       common.HexToAddress(t.MakerWallet),
@@ -102,7 +119,8 @@ func (s *SettlementScanner) buildBatch(batchId string, list []TradeSettlement) (
 			QuoteToken:  quoteAddr,
 			BaseAmount:  baseAmount,
 			QuoteAmount: quoteAmount,
-			// MakerFee/TakerFee 手续费不在成交表，合约侧费率逻辑 todo（当前 0）
+			MakerFee:    makerFee,
+			TakerFee:    takerFee,
 		})
 	}
 	return settle.SettleSettlementBatch{

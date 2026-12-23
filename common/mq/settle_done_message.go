@@ -13,4 +13,7 @@ type SettleDoneMessage struct {
 	TxHash string `json:"tx_hash"`
 	// BlockNumber 结算交易所在区块高度
 	BlockNumber int64 `json:"block_number"`
+	// TimestampMs 链上结算确认时间（BatchSettleEvent 的 timestamp，块时间，毫秒；
+	// 0 = 消息产生于旧版本无此字段，消费侧回退本地时间）
+	TimestampMs int64 `json:"timestamp_ms"`
 }

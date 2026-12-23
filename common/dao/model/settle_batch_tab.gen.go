@@ -12,12 +12,13 @@ const TableNameSettleBatchTab = "settle_batch_tab"
 
 // SettleBatchTab mapped from table <settle_batch_tab>
 type SettleBatchTab struct {
-	BatchID   string    `gorm:"column:batch_id;primaryKey;comment:批次 ID（bytes32 hex）" json:"batch_id"`                            // 批次 ID（bytes32 hex）
-	TradeIds  string    `gorm:"column:trade_ids;not null;comment:批次内成交 ID 列表（JSONB 数组）" json:"trade_ids"`                         // 批次内成交 ID 列表（JSONB 数组）
-	Count     int32     `gorm:"column:count;not null;comment:批次内成交数量" json:"count"`                                               // 批次内成交数量
-	CreatedAt time.Time `gorm:"column:created_at;not null;comment:组批时间" json:"created_at"`                                        // 组批时间
-	Status    int16     `gorm:"column:status;not null;comment:提交状态：0 已组批待提交 1 已提交上链（tx 确认成功）2 提交失败（tx revert，待人工）" json:"status"` // 提交状态：0 已组批待提交 1 已提交上链（tx 确认成功）2 提交失败（tx revert，待人工）
-	TxHash    string    `gorm:"column:tx_hash;not null;comment:batchSettle 交易哈希（提交确认后回填，空串=未确认）" json:"tx_hash"`                  // batchSettle 交易哈希（提交确认后回填，空串=未确认）
+	BatchID   string    `gorm:"column:batch_id;primaryKey;comment:批次 ID（bytes32 hex）" json:"batch_id"`                              // 批次 ID（bytes32 hex）
+	TradeIds  string    `gorm:"column:trade_ids;not null;comment:批次内成交 ID 列表（JSONB 数组）" json:"trade_ids"`                           // 批次内成交 ID 列表（JSONB 数组）
+	Count     int32     `gorm:"column:count;not null;comment:批次内成交数量" json:"count"`                                                 // 批次内成交数量
+	CreatedAt time.Time `gorm:"column:created_at;not null;comment:组批时间" json:"created_at"`                                          // 组批时间
+	Status    int16     `gorm:"column:status;not null;comment:提交状态：0 已组批待提交 1 已提交上链（tx 确认成功）2 提交失败（tx revert，待人工）" json:"status"`   // 提交状态：0 已组批待提交 1 已提交上链（tx 确认成功）2 提交失败（tx revert，待人工）
+	TxHash    string    `gorm:"column:tx_hash;not null;comment:batchSettle 交易哈希（提交确认后回填，空串=未确认）" json:"tx_hash"`                    // batchSettle 交易哈希（提交确认后回填，空串=未确认）
+	SettledAt int64     `gorm:"column:settled_at;not null;comment:链上结算确认时间（BatchSettleEvent timestamp，毫秒，0=未确认）" json:"settled_at"` // 链上结算确认时间（BatchSettleEvent timestamp，毫秒，0=未确认）
 }
 
 // TableName SettleBatchTab's table name

@@ -49,6 +49,8 @@ var _ = kessoku.Inject[*app.App](
 	kessoku.Provide(logic.NewForceWithdrawConsumer),
 	kessoku.Provide(logic.NewOrderCancelResultConsumer),
 	kessoku.Provide(logic.NewSettleDoneConsumer),
+	kessoku.Provide(logic.NewOrderReconciler),
 	kessoku.Provide(server.NewTradeSvrServer),
+	kessoku.Provide(server.NewSigVerifyInterceptor),
 	kessoku.Provide(app.NewApp),
 )

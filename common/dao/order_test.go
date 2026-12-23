@@ -77,3 +77,97 @@ func TestOrderDAOInsertAndFind(t *testing.T) {
 		t.Fatalf("missing order should return gorm.ErrRecordNotFound, got: %v", err)
 	}
 }
+
+// TestOrderDAOFindUpdatedSince 增量扫描查询：since 过滤、(updated_at, order_id)
+// 位组游标翻页、同 updated_at 毫秒内 order_id 边界
+func TestOrderDAOFindUpdatedSince(t *testing.T) {
+	dsn := os.Getenv("DAO_TEST_DSN")
+	if dsn == "" {
+		dsn = "host=127.0.0.1 port=5432 user=postgres dbname=hybrid_ex sslmode=disable TimeZone=Asia/Shanghai"
+	}
+	db, err := dao.NewDB(dsn)
+	if err != nil {
+		t.Fatalf("connect db: %v", err)
+	}
+	ctx := context.Background()
+	cleanup := func() {
+		_ = db.Exec("delete from order_tab where order_id like 'dao-reconcile-%'").Error
+	}
+	cleanup()
+	defer cleanup()
+
+	base := time.Now().Add(-3 * time.Hour).Truncate(time.Millisecond)
+	mk := func(id string, updated time.Time) *dao.Order {
+		return &dao.Order{
+			OrderID:      id,
+			Wallet:       "0xdao-reconcile-wallet",
+			Market:       "TOKENA-TOKENB",
+			Side:         1,
+			Type:         1,
+			Price:        decimal.RequireFromString("1"),
+			Amount:       decimal.RequireFromString("1"),
+			RemainAmount: decimal.RequireFromString("1"),
+			Timestamp:    base.UnixNano(),
+			Sequence:     0,
+			Status:       "PENDING",
+			Shard:        "0",
+			CreatedAt:    base,
+			UpdatedAt:    updated,
+		}
+	}
+	ids := []string{"dao-reconcile-a", "dao-reconcile-b", "dao-reconcile-c"}
+	rows := []*dao.Order{
+		mk(ids[0], base),
+		mk(ids[1], base.Add(2*time.Hour)),
+		mk(ids[2], base.Add(2*time.Hour)), // 同毫秒批量，验证 order_id 边界
+	}
+	for _, o := range rows {
+		if err := dao.NewOrderDAO(db).Insert(ctx, o); err != nil {
+			t.Fatalf("insert: %v", err)
+		}
+	}
+	orderDAO := dao.NewOrderDAO(db)
+
+	// since 早于全部 → 按时间升序返回 3 条
+	got, err := orderDAO.FindUpdatedSince(ctx, base.Add(-time.Minute), base.Add(-time.Hour), "", 10)
+	if err != nil {
+		t.Fatalf("find: %v", err)
+	}
+	if len(got) != 3 || got[0].OrderID != ids[0] || got[2].OrderID != ids[2] {
+		t.Fatalf("got = %v, want 3 rows ascending", orderIDsOf(got))
+	}
+
+	// since 晚于前两条 → 只剩最后一批（同毫秒两条都要返回）
+	got, err = orderDAO.FindUpdatedSince(ctx, base.Add(time.Hour), base.Add(-time.Hour), "", 10)
+	if err != nil {
+		t.Fatalf("find: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("got = %v, want 2 rows in same-ms batch", orderIDsOf(got))
+	}
+
+	// 游标翻页：limit 2 → 第一批 2 条；从最后一条游标续读 → 恰好剩 1 条
+	got, err = orderDAO.FindUpdatedSince(ctx, base.Add(-time.Minute), base.Add(-time.Hour), "", 2)
+	if err != nil {
+		t.Fatalf("find: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("got = %v, want 2 rows (batch limit)", orderIDsOf(got))
+	}
+	last := got[len(got)-1]
+	got2, err := orderDAO.FindUpdatedSince(ctx, base.Add(-time.Minute), last.UpdatedAt, last.OrderID, 2)
+	if err != nil {
+		t.Fatalf("find next page: %v", err)
+	}
+	if len(got2) != 1 || got2[0].OrderID == last.OrderID {
+		t.Fatalf("next page = %v, want exactly 1 row after cursor", orderIDsOf(got2))
+	}
+}
+
+func orderIDsOf(rows []*dao.Order) []string {
+	ids := make([]string, len(rows))
+	for i, r := range rows {
+		ids[i] = r.OrderID
+	}
+	return ids
+}

@@ -159,9 +159,22 @@ end
 -- 下单：校验并冻结余额（先扣 settled_available 不够再扣 pending_available），
 -- 写订单冻结记录与订单记录，并向 outbox pending list 投递撮合。
 -- amount 为 scale 整数字符串；切分只用比较与减法（big_cmp/big_sub）
+-- pending 占用计数扣减（挂单取消/成交消耗时调用）：值为 scale 整数字符串
+-- （string 存储，语义 = 当前未成交订单冻结总额）。cur < 扣减额说明上游维护有
+-- bug（计数与冻结记录分叉），防御性夹 0 保持计数可用，靠对账/监控发现
+local function dec_pending_counter(key, amount)
+    local cur = redis.call('GET', key) or '0'
+    if big_cmp(cur, amount) >= 0 then
+        redis.call('SET', key, big_sub(cur, amount))
+    else
+        redis.call('SET', key, '0')
+    end
+end
+
+-- 下单：校验并冻结余额（先扣 settled_available 不够再扣 pending_available），
+-- 写订单冻结记录与订单记录，并向 outbox pending list 投递撮合。
+-- amount 为 scale 整数字符串；切分只用比较与减法（big_cmp/big_sub）
 local function create_order(keys, args)
-    -- todo 订单数量限制：挂单数超过 max_open_orders 时拒绝（查 user_open_orders_key）
-    -- todo pending 限额检查：user_pending_limit / global_pending_limit（查 user_pending_key / global_pending_key）
     -- 防重放：nonce_key 已存在视为重复提交返回 duplicate；下单失败不占用 nonce，可重试
 
     local bal_key = keys[1]
@@ -185,6 +198,26 @@ local function create_order(keys, args)
     local user_pending_limit = args[10]
     local global_pending_limit = args[11]
     local max_open_orders = args[12]
+
+    -- 限额三检查（先于余额校验，快速失败不占 nonce）：限额值为 scale 整数字符串、
+    -- '0' = 不限制；挂单数为数量上限、0 = 不限制。pending 占用计数与挂单集合的
+    -- 维护（累加/登记/扣减/移除）不受限额开关影响，恒为开启
+    --   挂单数：SCARD(user_open_orders) >= max_open_orders 拒绝
+    --   user/global pending：当前占用计数 + 本次冻结额 > 限额 拒绝
+    --   占用计数语义 = 当前未成交订单冻结总额：create 按冻结额累加、
+    --   cancel 按冻结余量扣回、clear_trade 按成交消耗扣减
+    local open_orders_n = redis.call('SCARD', user_open_orders_key)
+    if tonumber(max_open_orders) > 0 and open_orders_n >= tonumber(max_open_orders) then
+        return {err = 'exceed max open orders'}
+    end
+    local user_pending_cur = redis.call('GET', user_pending_key) or '0'
+    if user_pending_limit ~= '0' and big_cmp(big_add(user_pending_cur, amount), user_pending_limit) > 0 then
+        return {err = 'exceed user pending limit'}
+    end
+    local global_pending_cur = redis.call('GET', global_pending_key) or '0'
+    if global_pending_limit ~= '0' and big_cmp(big_add(global_pending_cur, amount), global_pending_limit) > 0 then
+        return {err = 'exceed global pending limit'}
+    end
 
     if redis.call('EXISTS', nonce_key) == 1 then
         return {ok = 'duplicate'}
@@ -229,6 +262,10 @@ local function create_order(keys, args)
             'created_at', now,
             'updated_at', now
         )
+    -- 挂单集合登记 + pending 占用计数累加（与冻结同额度；取消/成交时对称扣回）
+    redis.call('SADD', user_open_orders_key, order_id)
+    redis.call('SET', user_pending_key, big_add(user_pending_cur, amount))
+    redis.call('SET', global_pending_key, big_add(global_pending_cur, amount))
     -- 放入 outbox pending list（RPUSH 队尾进，relay LRANGE 窥探队首 + LPOP 确认出队），
     -- 标记 nonce 防重放
     -- 带 wallet，relay 消费时需用它拼订单记录 key（ex:order:{wallet}:{order_id}）
@@ -238,9 +275,12 @@ local function create_order(keys, args)
 end
 
 -- 直接取消的公共尾部：解冻冻结记录余量（frozen → available，先 settled 后 pending
--- 对称回退）、订单置 CANCELED、删冻结记录；由 cancel_order（PENDING 直接取消）与
--- mark_sent_or_cancel（CANCEL_REQUESTED 跳过投递）复用
-local function do_cancel(order_key, freeze_key, bal_key, now)
+-- 对称回退）、订单置 CANCELED、删冻结记录、移除挂单集合成员、按冻结余量扣回
+-- pending 占用计数；由 cancel_order（PENDING 直接取消）与 mark_sent_or_cancel
+-- （CANCEL_REQUESTED 跳过投递）复用
+local function do_cancel(order_key, freeze_key, bal_key,
+                         user_pending_key, global_pending_key, user_open_orders_key,
+                         order_id, now)
     local settled_amount = redis.call('HGET', freeze_key, 'settled_amount') or '0'
     local pending_amount = redis.call('HGET', freeze_key, 'pending_amount') or '0'
     local transfers = {}
@@ -257,6 +297,12 @@ local function do_cancel(order_key, freeze_key, bal_key, now)
     update_balance_version_and_time(bal_key, now)
     redis.call('HSET', order_key, 'status', 'CANCELED', 'updated_at', now)
     redis.call('DEL', freeze_key)
+    redis.call('SREM', user_open_orders_key, order_id)
+    local remain = big_add(settled_amount, pending_amount)
+    if big_cmp(remain, '0') > 0 then
+        dec_pending_counter(user_pending_key, remain)
+        dec_pending_counter(global_pending_key, remain)
+    end
 end
 
 -- 取消订单（取消入口，CancelOrder 接口 / 强制提现批量撤单共用）：
@@ -275,6 +321,9 @@ local function cancel_order(keys, args)
     local freeze_key = keys[2]
     local bal_key = keys[3]
     local cancel_pending_key = keys[4]
+    local user_pending_key = keys[5]
+    local global_pending_key = keys[6]
+    local user_open_orders_key = keys[7]
     local order_id = args[1]
     local wallet = args[2]
     local now = args[3]
@@ -287,7 +336,9 @@ local function cancel_order(keys, args)
         return {ok = 'filled'}
     end
     if status == 'PENDING' then
-        do_cancel(order_key, freeze_key, bal_key, now)
+        do_cancel(order_key, freeze_key, bal_key,
+                user_pending_key, global_pending_key, user_open_orders_key,
+                order_id, now)
         return {ok = 'canceled'}
     end
     if redis.call('HGET', order_key, 'cancel_requested') == '1' then
@@ -321,7 +372,8 @@ local function claim_relay_order(keys, args)
 end
 
 -- relay 投递前原子检查（防「取消插入 relay 处理中窗口」）：
--- keys = [订单记录key, 冻结记录key, 余额key]，args = [now]
+-- keys = [订单记录key, 冻结记录key, 余额key, user pending计数key, global pending计数key, 挂单集合key]
+-- args = [order_id, now]
 --   CANCEL_REQUESTED → 不投递：订单未进撮合，冻结全额原地解冻置 CANCELED
 --     （复用 do_cancel）→ {ok='canceled'}
 --   CANCELED → {ok='canceled'}（幂等）
@@ -330,10 +382,16 @@ local function mark_sent_or_cancel(keys, args)
     local order_key = keys[1]
     local freeze_key = keys[2]
     local bal_key = keys[3]
-    local now = args[1]
+    local user_pending_key = keys[4]
+    local global_pending_key = keys[5]
+    local user_open_orders_key = keys[6]
+    local order_id = args[1]
+    local now = args[2]
     local status = redis.call('HGET', order_key, 'status') or 'PENDING'
     if status == 'CANCEL_REQUESTED' then
-        do_cancel(order_key, freeze_key, bal_key, now)
+        do_cancel(order_key, freeze_key, bal_key,
+                user_pending_key, global_pending_key, user_open_orders_key,
+                order_id, now)
         return {ok = 'canceled'}
     end
     if status == 'CANCELED' then
@@ -344,13 +402,19 @@ local function mark_sent_or_cancel(keys, args)
 end
 
 -- 撮合取消确认（撮合引擎成功删除订单后 trade-svr 结果消费调用）：
--- keys = [余额key, 冻结记录key, 订单记录key]，args = [now]
--- 解冻冻结记录余量、订单置 CANCELED；已取消过（重复结果消息）返回 duplicate
+-- keys = [余额key, 冻结记录key, 订单记录key, user pending计数key, global pending计数key, 挂单集合key]
+-- args = [order_id, now]
+-- 解冻冻结记录余量、订单置 CANCELED、移除挂单集合成员并扣回 pending 占用计数；
+-- 已取消过（重复结果消息）返回 duplicate
 local function finalize_cancel(keys, args)
     local bal_key = keys[1]
     local freeze_key = keys[2]
     local order_key = keys[3]
-    local now = args[1]
+    local user_pending_key = keys[4]
+    local global_pending_key = keys[5]
+    local user_open_orders_key = keys[6]
+    local order_id = args[1]
+    local now = args[2]
     local status = redis.call('HGET', order_key, 'status') or 'PENDING'
     if status == 'CANCELED' then
         return {ok = 'duplicate'}
@@ -358,36 +422,48 @@ local function finalize_cancel(keys, args)
     if redis.call('EXISTS', freeze_key) ~= 1 then
         return {ok = 'duplicate'}
     end
-    do_cancel(order_key, freeze_key, bal_key, now)
+    do_cancel(order_key, freeze_key, bal_key,
+            user_pending_key, global_pending_key, user_open_orders_key,
+            order_id, now)
     return {ok = 'canceled'}
 end
 
 -- 成交回写订单状态（清算 applyOrders 与手续费/余额增减并列的分支操作）：
--- keys = [订单记录key]，args = [status(FILLED/PARTIAL_FILLED), now]
+-- keys = [订单记录key, 挂单集合key]，args = [status(FILLED/PARTIAL_FILLED), now, order_id]
 -- CANCELED 是终态：取消竞态窗口下的成交不改写取消状态（撮合在取消前已成交的部分
--- 照常清算，但订单终态保持已取消）；其余状态直接流转
+-- 照常清算，但订单终态保持已取消）；其余状态直接流转。
+-- 流转到 FILLED（全部成交，不再占用挂单名额）时同步移除挂单集合成员；
+-- PARTIAL_FILLED 仍有剩余额度在簿，保留成员
 local function mark_order_traded(keys, args)
     local order_key = keys[1]
+    local user_open_orders_key = keys[2]
     local status = redis.call('HGET', order_key, 'status') or 'PENDING'
     if status == 'CANCELED' then
         return {ok = 'canceled_skip'}
     end
     redis.call('HSET', order_key, 'status', args[1], 'updated_at', args[2])
+    if args[1] == 'FILLED' then
+        redis.call('SREM', user_open_orders_key, args[3])
+    end
     return {ok = 'success'}
 end
 
 -- 清算一笔成交中单个用户的余额（买卖双方各自调用一次）：
--- keys = [卖出token余额key, 买入token余额key, 订单冻结记录key]
+-- keys = [卖出token余额key, 买入token余额key, 订单冻结记录key,
+--         user pending计数key, global pending计数key]
 -- args = 卖出数量, 买入净额(已扣手续费，均为 scale 整数字符串), now, trade_key, idempotency_ttl(ms)
 -- 卖出token从冻结扣减（先settled_frozen再pending_frozen，不一定都扣，看成交量），
--- 并同步扣减订单冻结记录的 settled_amount/pending_amount；
+-- 并同步扣减订单冻结记录的 settled_amount/pending_amount 与 pending 占用计数
+-- （扣减额 = 成交消耗的冻结额 = sold_amount，create 时按全额累加）；
 -- 买入token净额入 pending_available；两侧各自更新 version/updated_at
 -- 幂等：trade_key 存于 卖出token余额key:idem:{trade_key}，同一成交只清算一次，
--- 冻结不足返回错误且不标记幂等键
+-- 冻结不足返回错误且不标记幂等键（占用计数也不会被扣）
 local function clear_trade(keys, args)
     local sold_key = keys[1]
     local bought_key = keys[2]
     local freeze_key = keys[3]
+    local user_pending_key = keys[4]
+    local global_pending_key = keys[5]
     local sold_amount = args[1]       -- scale 整数字符串
     local bought_net = args[2]
     local now = args[3]
@@ -438,6 +514,12 @@ local function clear_trade(keys, args)
 
     update_balance_version_and_time(sold_key, now)
     update_balance_version_and_time(bought_key, now)
+    -- pending 占用计数按成交消耗的冻结额扣减（与订单冻结记录扣减同额度 sold_amount；
+    -- 幂等重放在上方提前返回，不会重复扣）
+    if big_cmp(sold_amount, '0') > 0 then
+        dec_pending_counter(user_pending_key, sold_amount)
+        dec_pending_counter(global_pending_key, sold_amount)
+    end
     redis.call('SET', idem_redis_key, '1', 'PX', idem_ttl)
     return {ok = 'success'}
 end

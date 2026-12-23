@@ -14,8 +14,9 @@ type Config struct {
 }
 
 type VisualConfig struct {
-	// Port 可视化 HTTP 监听端口（gRPC 占 8080）
-	Port int `json:",default=8081"`
+	// Port 可视化 HTTP 监听端口（gRPC 见 etc/matchsvr.yaml ListenOn 8183；
+	// 8185 与 api-svr HTTP 8181 错开，端口规划见 chain-svr etc/chainsvr.yaml 头注释）
+	Port int `json:",default=8185"`
 }
 
 type MatchSvrConfig struct {

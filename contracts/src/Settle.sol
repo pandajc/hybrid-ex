@@ -89,13 +89,18 @@ contract Settle is Ownable, EIP712 {
             // taker用quote换base
             vault.settleTransfer(trade.quoteToken, trade.taker, trade.maker, trade.quoteAmount, batchId, trade.tradeId);
         }
+        // 费用与链下清算同口径：各边从其收到的 token 中扣费（费率定价在链下完成，
+        // 合约只执行划转）。maker 买收 base 费记 base、卖收 quote 费记 quote，taker 相反；
+        // 收到腿先执行，费用从刚入账的余额中扣，资金有保障
+        address makerFeeToken = trade.isBuy ? trade.baseToken : trade.quoteToken;
+        address takerFeeToken = trade.isBuy ? trade.quoteToken : trade.baseToken;
         if (trade.makerFee > 0) {
-            vault.settleTransfer(trade.quoteToken, trade.maker, feeWallet, trade.makerFee, batchId, trade.tradeId);
-            feeBalances[trade.quoteToken] += trade.makerFee;
+            vault.settleTransfer(makerFeeToken, trade.maker, feeWallet, trade.makerFee, batchId, trade.tradeId);
+            feeBalances[makerFeeToken] += trade.makerFee;
         }
         if (trade.takerFee > 0) {
-            vault.settleTransfer(trade.quoteToken, trade.taker, feeWallet, trade.takerFee, batchId, trade.tradeId);
-            feeBalances[trade.quoteToken] += trade.takerFee;
+            vault.settleTransfer(takerFeeToken, trade.taker, feeWallet, trade.takerFee, batchId, trade.tradeId);
+            feeBalances[takerFeeToken] += trade.takerFee;
         }
         settledTrades[trade.tradeId] = true;
     }

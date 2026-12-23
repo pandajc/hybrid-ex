@@ -12,6 +12,7 @@ package integration
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -20,6 +21,7 @@ import (
 
 	"hybrid-ex/common/consts"
 	"hybrid-ex/common/dao"
+	"hybrid-ex/common/tradesig"
 
 	"github.com/shopspring/decimal"
 	"github.com/zeromicro/go-zero/core/stores/redis"
@@ -56,12 +58,17 @@ func assertFreezeGone(t *testing.T, ctx context.Context, rdb *redis.Redis, walle
 	}
 }
 
-// cancelOrder 调 trade-svr 取消订单（wallet 走 gRPC metadata）
+// cancelOrder 调 trade-svr 取消订单（wallet 走 gRPC metadata，请求带 EIP-712 签名）
 func cancelOrder(t *testing.T, ctx context.Context, cli tradesvrclient.TradeSvr,
-	wallet, orderId string) *tradesvrclient.CancelOrderResponse {
+	key *ecdsa.PrivateKey, orderId string) *tradesvrclient.CancelOrderResponse {
 	t.Helper()
+	wallet := walletOfKey(key)
+	sig, err := testSigClient.SignCancel(key, tradesig.CancelParams{Wallet: wallet, OrderID: orderId})
+	if err != nil {
+		t.Fatalf("sign cancel %s: %v", orderId, err)
+	}
 	rpcCtx := metadata.NewOutgoingContext(ctx, metadata.Pairs("wallet", wallet))
-	resp, err := cli.CancelOrder(rpcCtx, &tradesvrclient.CancelOrderRequest{OrderId: orderId})
+	resp, err := cli.CancelOrder(rpcCtx, &tradesvrclient.CancelOrderRequest{OrderId: orderId, Signature: sig})
 	if err != nil {
 		t.Fatalf("cancel order %s: %v", orderId, err)
 	}
@@ -135,14 +142,14 @@ func TestCancelPendingOrderDirect(t *testing.T) {
 	rdb := newRdb(t)
 	cli := newTradeClient(t)
 	runID := strconv.FormatInt(time.Now().UnixNano(), 10)
-	wallet := testWalletPrefix + "CANCEL_P_" + runID
+	walletKey, wallet := mustTestWallet("CANCEL_P_" + runID)
 	orderId := testOrderPrefix + "CANCEL_P_" + runID
 
 	deposit(t, ctx, rdb, wallet, "TOKENA", mustDecimal("10"), runID)
-	createOrder(t, ctx, cli, wallet, orderId, "sell", "60000", "1", uint64(time.Now().UnixNano()))
+	createOrder(t, ctx, cli, walletKey, orderId, "sell", "60000", "1", uint64(time.Now().UnixNano()))
 
 	// 立即取消（竞速 relay）
-	resp := cancelOrder(t, ctx, cli, wallet, orderId)
+	resp := cancelOrder(t, ctx, cli, walletKey, orderId)
 	if resp.Status == consts.OrderStatusCancelRequested {
 		t.Skipf("relay claimed order before cancel (race lost), covered by TestCancelSentOrderAsync")
 	}
@@ -190,11 +197,11 @@ func TestCancelSentOrderAsync(t *testing.T) {
 	orderDAO := dao.NewOrderDAO(db)
 
 	runID := strconv.FormatInt(time.Now().UnixNano(), 10)
-	wallet := testWalletPrefix + "CANCEL_S_" + runID
+	walletKey, wallet := mustTestWallet("CANCEL_S_" + runID)
 	orderId := testOrderPrefix + "CANCEL_S_" + runID
 
 	deposit(t, ctx, rdb, wallet, "TOKENA", mustDecimal("10"), runID)
-	createOrder(t, ctx, cli, wallet, orderId, "sell", "70000", "5", uint64(time.Now().UnixNano()))
+	createOrder(t, ctx, cli, walletKey, orderId, "sell", "70000", "5", uint64(time.Now().UnixNano()))
 
 	// 等 relay 落库 + 投递（DB 行出现 → Redis SENT）
 	waitFor(t, 15*time.Second, "order_tab row", func() (bool, error) {
@@ -217,7 +224,7 @@ func TestCancelSentOrderAsync(t *testing.T) {
 		t.Fatalf("pre-cancel balance = %v, want frozen 5 / available 5", bal)
 	}
 
-	resp := cancelOrder(t, ctx, cli, wallet, orderId)
+	resp := cancelOrder(t, ctx, cli, walletKey, orderId)
 	if resp.Status != consts.OrderStatusCancelRequested {
 		t.Fatalf("unexpected cancel status: %s, want CANCEL_REQUESTED", resp.Status)
 	}
@@ -256,8 +263,8 @@ func TestCancelPartiallyFilledOrder(t *testing.T) {
 	tradeDAO := dao.NewTradeDAO(db)
 
 	runID := strconv.FormatInt(time.Now().UnixNano(), 10)
-	alice := testWalletPrefix + "CANCEL_PF_A_" + runID
-	bob := testWalletPrefix + "CANCEL_PF_B_" + runID
+	aliceKey, alice := mustTestWallet("CANCEL_PF_A_" + runID)
+	bobKey, bob := mustTestWallet("CANCEL_PF_B_" + runID)
 	sellOrderId := testOrderPrefix + "CANCEL_PF_S_" + runID
 	buyOrderId := testOrderPrefix + "CANCEL_PF_B_" + runID
 	price := uniquePrice(t, rdb)
@@ -268,13 +275,16 @@ func TestCancelPartiallyFilledOrder(t *testing.T) {
 	// 残单清理：测试失败退出时尽力取消双方挂单（taker 未成交也会挂在簿上），
 	// 避免残留干扰后续用例；已成交订单返回 FILLED 拒绝，忽略即可
 	defer func() {
-		mctx := metadata.NewOutgoingContext(ctx, metadata.Pairs("wallet", alice))
-		_, _ = cli.CancelOrder(mctx, &tradesvrclient.CancelOrderRequest{OrderId: sellOrderId})
-		bctx := metadata.NewOutgoingContext(ctx, metadata.Pairs("wallet", bob))
-		_, _ = cli.CancelOrder(bctx, &tradesvrclient.CancelOrderRequest{OrderId: buyOrderId})
+		// 残单清理（尽力）：带签名的撤单请求，失败忽略
+		mctx := metadata.NewOutgoingContext(ctx, metadata.Pairs("wallet", walletOfKey(aliceKey)))
+		sigA, _ := testSigClient.SignCancel(aliceKey, tradesig.CancelParams{Wallet: walletOfKey(aliceKey), OrderID: sellOrderId})
+		_, _ = cli.CancelOrder(mctx, &tradesvrclient.CancelOrderRequest{OrderId: sellOrderId, Signature: sigA})
+		bctx := metadata.NewOutgoingContext(ctx, metadata.Pairs("wallet", walletOfKey(bobKey)))
+		sigB, _ := testSigClient.SignCancel(bobKey, tradesig.CancelParams{Wallet: walletOfKey(bobKey), OrderID: buyOrderId})
+		_, _ = cli.CancelOrder(bctx, &tradesvrclient.CancelOrderRequest{OrderId: buyOrderId, Signature: sigB})
 	}()
 	// alice 卖 2 入簿，bob 买 1 吃一半
-	createOrder(t, ctx, cli, alice, sellOrderId, "sell", price, "2", uint64(time.Now().UnixNano()))
+	createOrder(t, ctx, cli, aliceKey, sellOrderId, "sell", price, "2", uint64(time.Now().UnixNano()))
 	waitFor(t, 15*time.Second, "redis order status SENT (maker)", func() (bool, error) {
 		m, err := rdb.HgetCtx(ctx, fmt.Sprintf(consts.RedisKeyOrder, alice, sellOrderId), "status")
 		if err != nil {
@@ -283,7 +293,7 @@ func TestCancelPartiallyFilledOrder(t *testing.T) {
 		return m == "SENT", nil
 	})
 	time.Sleep(1 * time.Second) // 撮合入簿缓冲
-	createOrder(t, ctx, cli, bob, buyOrderId, "buy", price, "1", uint64(time.Now().UnixNano()))
+	createOrder(t, ctx, cli, bobKey, buyOrderId, "buy", price, "1", uint64(time.Now().UnixNano()))
 
 	// 等部分成交：alice 订单 remain=1、PARTIAL_FILLED
 	waitFor(t, 30*time.Second, "partial filled (remain 1)", func() (bool, error) {
@@ -319,7 +329,7 @@ func TestCancelPartiallyFilledOrder(t *testing.T) {
 	}
 
 	// 取消（SENT → 异步路径）
-	resp := cancelOrder(t, ctx, cli, alice, sellOrderId)
+	resp := cancelOrder(t, ctx, cli, aliceKey, sellOrderId)
 	if resp.Status != consts.OrderStatusCancelRequested {
 		t.Fatalf("unexpected cancel status: %s, want CANCEL_REQUESTED", resp.Status)
 	}
@@ -365,11 +375,11 @@ func TestCancelDuplicateAndMissing(t *testing.T) {
 	orderDAO := dao.NewOrderDAO(db)
 
 	runID := strconv.FormatInt(time.Now().UnixNano(), 10)
-	wallet := testWalletPrefix + "CANCEL_DUP_" + runID
+	walletKey, wallet := mustTestWallet("CANCEL_DUP_" + runID)
 	orderId := testOrderPrefix + "CANCEL_DUP_" + runID
 
 	deposit(t, ctx, rdb, wallet, "TOKENA", mustDecimal("10"), runID)
-	createOrder(t, ctx, cli, wallet, orderId, "sell", "80000", "3", uint64(time.Now().UnixNano()))
+	createOrder(t, ctx, cli, walletKey, orderId, "sell", "80000", "3", uint64(time.Now().UnixNano()))
 	waitFor(t, 15*time.Second, "order_tab row", func() (bool, error) {
 		_, err := orderDAO.FindByOrderId(ctx, orderId)
 		return err == nil, nil
@@ -384,22 +394,27 @@ func TestCancelDuplicateAndMissing(t *testing.T) {
 	time.Sleep(1 * time.Second) // 撮合入簿缓冲
 
 	// 第一次取消（异步路径）→ 等闭环
-	resp := cancelOrder(t, ctx, cli, wallet, orderId)
+	resp := cancelOrder(t, ctx, cli, walletKey, orderId)
 	if resp.Status != consts.OrderStatusCancelRequested {
 		t.Fatalf("first cancel status = %s, want CANCEL_REQUESTED", resp.Status)
 	}
 	waitOrderStatusCANCELED(t, rdb, wallet, orderId)
 
 	// 第二次取消（重复请求）→ duplicate 幂等，仍返回 CANCELED
-	resp2 := cancelOrder(t, ctx, cli, wallet, orderId)
+	resp2 := cancelOrder(t, ctx, cli, walletKey, orderId)
 	if resp2.Status != consts.OrderStatusCanceled {
 		t.Fatalf("duplicate cancel status = %s, want CANCELED", resp2.Status)
 	}
 
-	// 取消不存在的订单 → NotFound
+	// 取消不存在的订单（带有效签名）→ NotFound
+	missOrderId := testOrderPrefix + "NOT_EXISTS_" + runID
+	missSig, sigErr := testSigClient.SignCancel(walletKey, tradesig.CancelParams{Wallet: wallet, OrderID: missOrderId})
+	if sigErr != nil {
+		t.Fatalf("sign cancel missing: %v", sigErr)
+	}
 	rpcCtx := metadata.NewOutgoingContext(ctx, metadata.Pairs("wallet", wallet))
 	_, err = cli.CancelOrder(rpcCtx, &tradesvrclient.CancelOrderRequest{
-		OrderId: testOrderPrefix + "NOT_EXISTS_" + runID})
+		OrderId: missOrderId, Signature: missSig})
 	if err == nil {
 		t.Fatalf("cancel missing order should fail with NotFound")
 	}
@@ -420,15 +435,15 @@ func TestCancelFilledOrderRejectCancel(t *testing.T) {
 	orderDAO := dao.NewOrderDAO(db)
 
 	runID := strconv.FormatInt(time.Now().UnixNano(), 10)
-	alice := testWalletPrefix + "CANCEL_F_A_" + runID
-	bob := testWalletPrefix + "CANCEL_F_B_" + runID
+	aliceKey, alice := mustTestWallet("CANCEL_F_A_" + runID)
+	bobKey, bob := mustTestWallet("CANCEL_F_B_" + runID)
 	sellOrderId := testOrderPrefix + "CANCEL_F_S_" + runID
 	buyOrderId := testOrderPrefix + "CANCEL_F_B_" + runID
 
 	price := uniquePrice(t, rdb)
 	deposit(t, ctx, rdb, alice, "TOKENA", mustDecimal("10"), runID)
 	deposit(t, ctx, rdb, bob, "TOKENB", mustDecimal("1000000"), runID)
-	createOrder(t, ctx, cli, alice, sellOrderId, "sell", price, "1", uint64(time.Now().UnixNano()))
+	createOrder(t, ctx, cli, aliceKey, sellOrderId, "sell", price, "1", uint64(time.Now().UnixNano()))
 	waitFor(t, 15*time.Second, "redis order status SENT (maker)", func() (bool, error) {
 		m, err := rdb.HgetCtx(ctx, fmt.Sprintf(consts.RedisKeyOrder, alice, sellOrderId), "status")
 		if err != nil {
@@ -437,7 +452,7 @@ func TestCancelFilledOrderRejectCancel(t *testing.T) {
 		return m == "SENT", nil
 	})
 	time.Sleep(1 * time.Second)
-	createOrder(t, ctx, cli, bob, buyOrderId, "buy", price, "1", uint64(time.Now().UnixNano()))
+	createOrder(t, ctx, cli, bobKey, buyOrderId, "buy", price, "1", uint64(time.Now().UnixNano()))
 	waitFor(t, 30*time.Second, "order filled", func() (bool, error) {
 		row, err := orderDAO.FindByOrderId(ctx, sellOrderId)
 		if err != nil {
@@ -456,7 +471,7 @@ func TestCancelFilledOrderRejectCancel(t *testing.T) {
 	})
 
 	// 取消被终态保护拒绝：返回真实状态 FILLED，状态不被改写
-	resp := cancelOrder(t, ctx, cli, alice, sellOrderId)
+	resp := cancelOrder(t, ctx, cli, aliceKey, sellOrderId)
 	if resp.Status != consts.OrderStatusFilled {
 		t.Fatalf("cancel filled order status = %s, want FILLED (rejected)", resp.Status)
 	}

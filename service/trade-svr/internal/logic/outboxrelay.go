@@ -268,7 +268,11 @@ func (r *OutboxRelay) relay(t *outboxTask) error {
 	}
 	markResult, err := lua.MarkSentOrCancel(r.ctx, r.svcCtx.Rdb, t.recordKey,
 		fmt.Sprintf(consts.RedisKeyOrderFreeze, t.wallet, order.OrderID),
-		fmt.Sprintf(consts.RedisKeyBalance, t.wallet, freezeToken))
+		fmt.Sprintf(consts.RedisKeyBalance, t.wallet, freezeToken),
+		fmt.Sprintf(consts.RedisKeyUserPending, t.wallet),
+		consts.RedisKeyGlobalPending,
+		fmt.Sprintf(consts.RedisKeyUserOpenOrders, t.wallet),
+		order.OrderID)
 	if err != nil {
 		return fmt.Errorf("mark sent or cancel, key: %s: %w", t.recordKey, err)
 	}

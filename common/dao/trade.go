@@ -8,6 +8,7 @@ import (
 	"hybrid-ex/common/dao/model"
 	"hybrid-ex/common/dao/query"
 
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -58,9 +59,12 @@ type TradeDAO interface {
 	// MarkClearFailed 成交清算总状态置为「清算失败待人工」（仅从清算中流转），
 	// 记录失败原因；补偿扫描只扫清算中，置失败后不再扫到
 	MarkClearFailed(ctx context.Context, tradeId int64, cause error) error
-	// MarkSettled 成交链上结算状态置为已结算（幂等：仅 settle_status=0 时更新，
-	// settle_done 消费侧在链上结算事件确认后调用）
-	MarkSettled(ctx context.Context, tradeId int64) error
+	// MarkSettled 成交链上结算状态置为已结算并回填归属批次（幂等：仅 settle_status=0
+	// 时更新，settle_done 消费侧在链上结算事件确认后调用）
+	MarkSettled(ctx context.Context, tradeId int64, batchId string) error
+	// UpdateFees 固化清算计算的双边费用到成交行（清算时点定价，上链按固化值划转
+	// feeWallet；无条件覆盖更新，重做清算写入相同值，幂等）
+	UpdateFees(ctx context.Context, tradeId int64, makerFee, takerFee decimal.Decimal) error
 	// FindUnclearTrades 查询清算中的行（clear_status=清算中 且 updated_at 早于 staleBefore），
 	// 按更新时间升序，供补偿扫描捞出续作；limit 限制批量大小
 	FindUnclearTrades(ctx context.Context, staleBefore time.Time, limit int) ([]*Trade, error)
@@ -71,6 +75,10 @@ type TradeDAO interface {
 	// FindRecentTrades 按市场查询最近成交（trade_time 降序），供 api-svr 展示成交流水；
 	// market 为空则不过滤
 	FindRecentTrades(ctx context.Context, market string, limit int) ([]*Trade, error)
+	// FindRecentSettledTrades 查询最近链上已结算的成交（settle_status=已结算，
+	// 按 updated_at 降序，走 idx_trade_tab_settled_recent 部分索引），
+	// 供 GetRecentSettlements 展示；market 为空则不过滤
+	FindRecentSettledTrades(ctx context.Context, market string, limit int) ([]*Trade, error)
 }
 
 type tradeDAO struct {
@@ -141,15 +149,18 @@ func (d *tradeDAO) MarkClearFailed(ctx context.Context, tradeId int64, cause err
 	return err
 }
 
-// MarkSettled 成交链上结算状态置为已结算（幂等：仅 settle_status=0 时更新）
-func (d *tradeDAO) MarkSettled(ctx context.Context, tradeId int64) error {
+// MarkSettled 成交链上结算状态置为已结算并回填归属批次（幂等：仅 settle_status=0 时更新）
+func (d *tradeDAO) MarkSettled(ctx context.Context, tradeId int64, batchId string) error {
 	// updated_at 由 gorm 按字段名约定自动填充，勿显式赋值
 	_, err := d.q.TradeTab.WithContext(ctx).
 		Where(
 			d.q.TradeTab.TradeID.Eq(tradeId),
 			d.q.TradeTab.SettleStatus.Eq(int16(0)),
 		).
-		UpdateSimple(d.q.TradeTab.SettleStatus.Value(int16(1)))
+		UpdateSimple(
+			d.q.TradeTab.SettleStatus.Value(int16(1)),
+			d.q.TradeTab.BatchID.Value(batchId),
+		)
 	return err
 }
 
@@ -174,6 +185,29 @@ func (d *tradeDAO) FindRecentTrades(ctx context.Context, market string, limit in
 		stmt = stmt.Where(t.Market.Eq(market))
 	}
 	return stmt.Order(t.TradeTime.Desc()).Limit(limit).Find()
+}
+
+// FindRecentSettledTrades 查询最近链上已结算的成交（settle_status=已结算，
+// 按 updated_at 降序，走 idx_trade_tab_settled_recent 部分索引）
+func (d *tradeDAO) FindRecentSettledTrades(ctx context.Context, market string, limit int) ([]*Trade, error) {
+	t := d.q.TradeTab
+	stmt := t.WithContext(ctx).
+		Where(t.SettleStatus.Eq(int16(consts.TradeSettleStatusSettled)))
+	if market != "" {
+		stmt = stmt.Where(t.Market.Eq(market))
+	}
+	return stmt.Order(t.UpdatedAt.Desc()).Limit(limit).Find()
+}
+
+// UpdateFees 固化清算计算的双边费用到成交行（无条件覆盖，重做清算写入同值，幂等）
+func (d *tradeDAO) UpdateFees(ctx context.Context, tradeId int64, makerFee, takerFee decimal.Decimal) error {
+	_, err := d.q.TradeTab.WithContext(ctx).
+		Where(d.q.TradeTab.TradeID.Eq(tradeId)).
+		UpdateSimple(
+			d.q.TradeTab.MakerFee.Value(makerFee),
+			d.q.TradeTab.TakerFee.Value(takerFee),
+		)
+	return err
 }
 
 // FindClearedTrades 查询清算完成且未上链结算（clear_status=清算完成 且

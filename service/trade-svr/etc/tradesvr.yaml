@@ -1,5 +1,5 @@
 Name: tradesvr.rpc
-ListenOn: 0.0.0.0:8082
+ListenOn: 0.0.0.0:8182
 # Etcd:
 #   Hosts:
 #   - 127.0.0.1:2379
@@ -40,4 +40,23 @@ Trade:
   NonceTTL: 1h
   ShardID: "0"
   FromSettled: true
+  # 限额三字段（0/"0" = 不限制；挂单集合与 pending 占用计数始终维护）
+  # 2026-12-23 已启用：限额值为人读单位（内部转 scale 10^8），开发环境用例
+  MaxOpenOrders: 100          # 单用户最大挂单数
+  UserPendingLimit: "50000"   # 单用户 pending 冻结占用限额（人读单位）
+  GlobalPendingLimit: "1000000" # 全局 pending 冻结占用限额
+# 订单对账（DB ↔ Redis 一致性），告警只打日志
+Reconcile:
+  Enabled: true
+  Interval: 30s
+  Window: 5m
+  FullScanInterval: 10m
+  Grace: 60s
+  ScanBatch: 500
+  MaxAlertPerRound: 20
+  OutboxDepthAlert: 500
+# 用户下单/撤单 EIP-712 验签域（common/tradesig），Vault 地址随部署更新（contracts/script/Deploy.s.sol）
+Sig:
+  ChainID: 31337
+  VaultAddr: "0xDc64a140Aa3E981100a9becA4E685f962f0cF6C9"
 

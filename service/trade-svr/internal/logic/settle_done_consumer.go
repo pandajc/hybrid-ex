@@ -152,6 +152,14 @@ func (s *SettleDoneConsumer) handle(ctx context.Context, done *mq.SettleDoneMess
 			return err
 		}
 	}
+	// 批次回填链上确认时间（事件块时间，展示层取真实结算时间；旧消息无此字段回退本地时间）
+	settledAtMs := done.TimestampMs
+	if settledAtMs == 0 {
+		settledAtMs = time.Now().UnixMilli()
+	}
+	if err := s.batchDAO.MarkConfirmed(ctx, done.BatchId, settledAtMs); err != nil {
+		return fmt.Errorf("mark batch confirmed, batchId %s: %w", done.BatchId, err)
+	}
 	logc.Infof(ctx, "batch settled, batchId: %v, trades: %v, tx: %v",
 		done.BatchId, len(tradeIds), done.TxHash)
 	return nil
@@ -232,8 +240,8 @@ func (s *SettleDoneConsumer) settleOneTrade(ctx context.Context, tradeId int64,
 		}
 	}
 
-	// 成交状态置链上已结算（幂等，重复结算事件 ErrRecordNotFound 短路）
-	if err := s.tradeDAO.MarkSettled(ctx, tradeId); err != nil {
+	// 成交状态置链上已结算并回填归属批次（幂等，重复结算事件 settle_status 条件更新短路）
+	if err := s.tradeDAO.MarkSettled(ctx, tradeId, done.BatchId); err != nil {
 		return fmt.Errorf("mark trade settled, tradeId %d: %w", tradeId, err)
 	}
 	logc.Infof(ctx, "trade settled, tradeId: %v, seller: %v %v, buyer: %v %v",

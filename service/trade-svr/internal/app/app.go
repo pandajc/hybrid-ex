@@ -34,13 +34,19 @@ type App struct {
 	cancelResultConsumer *logic.OrderCancelResultConsumer
 	// settleDoneConsumer 链上批量结算完成消费者（settle_done → 终态处理）
 	settleDoneConsumer *logic.SettleDoneConsumer
+	// reconciler 订单对账器（DB ↔ Redis 一致性周期扫描，差异打告警日志）
+	reconciler *logic.OrderReconciler
+	// sigInterceptor 下单/撤单用户签名验签拦截器（internal/server.NewSigVerifyInterceptor）
+	sigInterceptor grpc.UnaryServerInterceptor
 }
 
 func NewApp(config *config.Config, server *server.TradeSvrServer, relay *logic.OutboxRelay,
 	tradeConsumer *logic.TradeConsumer, compensator *logic.ClearCompensator,
 	flowConsumer *logic.BalanceFlowConsumer, fwConsumer *logic.ForceWithdrawConsumer,
 	cancelResultConsumer *logic.OrderCancelResultConsumer,
-	settleDoneConsumer *logic.SettleDoneConsumer) *App {
+	settleDoneConsumer *logic.SettleDoneConsumer,
+	reconciler *logic.OrderReconciler,
+	sigInterceptor grpc.UnaryServerInterceptor) *App {
 	return &App{
 		config:               config,
 		server:               server,
@@ -51,6 +57,8 @@ func NewApp(config *config.Config, server *server.TradeSvrServer, relay *logic.O
 		fwConsumer:           fwConsumer,
 		cancelResultConsumer: cancelResultConsumer,
 		settleDoneConsumer:   settleDoneConsumer,
+		reconciler:           reconciler,
+		sigInterceptor:       sigInterceptor,
 	}
 }
 
@@ -70,6 +78,8 @@ func (a *App) Run(ctx context.Context) error {
 	a.cancelResultConsumer.Start(ctx)
 	// 链上结算消费：批量结算事件 → 结算余额/成交状态/订单状态/流水
 	a.settleDoneConsumer.Start(ctx)
+	// 订单对账：DB ↔ Redis 一致性周期扫描，差异持续超 grace 打告警日志
+	a.reconciler.Start(ctx)
 
 	s := zrpc.MustNewServer(a.config.RpcServerConf, func(grpcServer *grpc.Server) {
 		trade_svr.RegisterTradeSvrServer(grpcServer, a.server)
@@ -78,6 +88,8 @@ func (a *App) Run(ctx context.Context) error {
 		}
 	})
 	defer s.Stop()
+	// 下单/撤单入口的用户签名验签（EIP-712 恢复地址比对 metadata wallet）
+	s.AddUnaryInterceptors(a.sigInterceptor)
 	fmt.Printf("Starting rpc server at %s...\n", a.config.ListenOn)
 	s.Start()
 	return nil

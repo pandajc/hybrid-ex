@@ -112,16 +112,19 @@ func (x *Response) GetPong() string {
 // CreateOrder 下单请求
 // wallet 不在消息中传递,从 gRPC metadata(context)中获取
 type CreateOrderRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	OrderId       string                 `protobuf:"bytes,1,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"` // 必填
-	Market        string                 `protobuf:"bytes,2,opt,name=market,proto3" json:"market,omitempty"`                  // 必填
-	Side          string                 `protobuf:"bytes,3,opt,name=side,proto3" json:"side,omitempty"`                      // buy / sell
-	Type          string                 `protobuf:"bytes,4,opt,name=type,proto3" json:"type,omitempty"`                      // limit / market
-	Price         string                 `protobuf:"bytes,5,opt,name=price,proto3" json:"price,omitempty"`                    // limit 单必填
-	Amount        string                 `protobuf:"bytes,6,opt,name=amount,proto3" json:"amount,omitempty"`                  // 必填
-	Nonce         uint64                 `protobuf:"varint,7,opt,name=nonce,proto3" json:"nonce,omitempty"`                   // 必填
-	Signature     string                 `protobuf:"bytes,8,opt,name=signature,proto3" json:"signature,omitempty"`            // 必填
-	ExpireAt      int64                  `protobuf:"varint,9,opt,name=expire_at,json=expireAt,proto3" json:"expire_at,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	OrderId string                 `protobuf:"bytes,1,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"` // 必填
+	Market  string                 `protobuf:"bytes,2,opt,name=market,proto3" json:"market,omitempty"`                  // 必填
+	Side    string                 `protobuf:"bytes,3,opt,name=side,proto3" json:"side,omitempty"`                      // buy / sell
+	Type    string                 `protobuf:"bytes,4,opt,name=type,proto3" json:"type,omitempty"`                      // limit / market
+	Price   string                 `protobuf:"bytes,5,opt,name=price,proto3" json:"price,omitempty"`                    // limit 单必填；入签为原始字符串，市价单为空串
+	Amount  string                 `protobuf:"bytes,6,opt,name=amount,proto3" json:"amount,omitempty"`                  // 必填
+	Nonce   uint64                 `protobuf:"varint,7,opt,name=nonce,proto3" json:"nonce,omitempty"`                   // 必填
+	// 必填：Order(orderId, wallet, market, side, type, price, amount, nonce, expireAt)
+	// 的 EIP-712 签名（common/tradesig），服务端从签名恢复地址与 metadata wallet 比对
+	Signature string `protobuf:"bytes,8,opt,name=signature,proto3" json:"signature,omitempty"`
+	// 签名过期时间（unix 秒），0 = 永不过期；入签字段，过期即拒绝
+	ExpireAt      int64 `protobuf:"varint,9,opt,name=expire_at,json=expireAt,proto3" json:"expire_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -274,8 +277,11 @@ func (x *CreateOrderResponse) GetStatus() string {
 // CancelOrder 取消订单请求
 // wallet 不在消息中传递,从 gRPC metadata(context)中获取
 type CancelOrderRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	OrderId       string                 `protobuf:"bytes,1,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"` // 必填
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	OrderId string                 `protobuf:"bytes,1,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"` // 必填
+	// 必填：CancelOrder(wallet, orderId) 的 EIP-712 签名（common/tradesig），
+	// 服务端从签名恢复地址与 metadata wallet 比对
+	Signature     string `protobuf:"bytes,2,opt,name=signature,proto3" json:"signature,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -313,6 +319,13 @@ func (*CancelOrderRequest) Descriptor() ([]byte, []int) {
 func (x *CancelOrderRequest) GetOrderId() string {
 	if x != nil {
 		return x.OrderId
+	}
+	return ""
+}
+
+func (x *CancelOrderRequest) GetSignature() string {
+	if x != nil {
+		return x.Signature
 	}
 	return ""
 }
@@ -726,9 +739,10 @@ const file_trade_svr_proto_rawDesc = "" +
 	"\texpire_at\x18\t \x01(\x03R\bexpireAt\"H\n" +
 	"\x13CreateOrderResponse\x12\x19\n" +
 	"\border_id\x18\x01 \x01(\tR\aorderId\x12\x16\n" +
-	"\x06status\x18\x02 \x01(\tR\x06status\"/\n" +
+	"\x06status\x18\x02 \x01(\tR\x06status\"M\n" +
 	"\x12CancelOrderRequest\x12\x19\n" +
-	"\border_id\x18\x01 \x01(\tR\aorderId\"H\n" +
+	"\border_id\x18\x01 \x01(\tR\aorderId\x12\x1c\n" +
+	"\tsignature\x18\x02 \x01(\tR\tsignature\"H\n" +
 	"\x13CancelOrderResponse\x12\x19\n" +
 	"\border_id\x18\x01 \x01(\tR\aorderId\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\tR\x06status\"?\n" +

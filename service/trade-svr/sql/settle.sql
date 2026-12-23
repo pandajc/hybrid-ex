@@ -30,3 +30,13 @@ COMMENT ON COLUMN trade_tab.settle_status IS '链上结算状态：0 未结算�
 
 -- 待结算扫描索引：SettlementScanner 按 clear_status=2 AND settle_status=0 组批
 CREATE INDEX IF NOT EXISTS idx_trade_tab_settle_pending ON trade_tab (updated_at) WHERE clear_status = 2 AND settle_status = 0;
+
+-- 结算展示与批次关联（GetRecentSettlements 接真实数据）：
+-- 成交行回填归属批次（settle_done 消费），批次回填链上确认时间（事件 timestamp）
+ALTER TABLE trade_tab ADD COLUMN IF NOT EXISTS batch_id VARCHAR(66) NOT NULL DEFAULT '';
+COMMENT ON COLUMN trade_tab.batch_id IS '所属结算批次 ID（settle_done 消费回填，空串=未结算）';
+-- 最近结算展示查询：settle_status=1 按 updated_at 降序（部分索引）
+CREATE INDEX IF NOT EXISTS idx_trade_tab_settled_recent ON trade_tab (updated_at) WHERE settle_status = 1;
+
+ALTER TABLE settle_batch_tab ADD COLUMN IF NOT EXISTS settled_at BIGINT NOT NULL DEFAULT 0;
+COMMENT ON COLUMN settle_batch_tab.settled_at IS '链上结算确认时间（BatchSettleEvent timestamp，毫秒，0=未确认）';

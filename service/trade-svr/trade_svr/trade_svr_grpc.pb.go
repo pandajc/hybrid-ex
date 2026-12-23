@@ -35,7 +35,7 @@ type TradeSvrClient interface {
 	CancelOrder(ctx context.Context, in *CancelOrderRequest, opts ...grpc.CallOption) (*CancelOrderResponse, error)
 	// GetRecentTrades 最近成交流水（trade_tab 按 trade_time 降序）
 	GetRecentTrades(ctx context.Context, in *RecentTradesReq, opts ...grpc.CallOption) (*RecentTradesResp, error)
-	// GetRecentSettlements 最近链上结算（上链未实现，当前由 trade-svr 生成 mock）
+	// GetRecentSettlements 最近链上结算（settle_batch_tab 关联 trade_tab 真实数据）
 	GetRecentSettlements(ctx context.Context, in *RecentSettlementsReq, opts ...grpc.CallOption) (*RecentSettlementsResp, error)
 }
 
@@ -106,7 +106,7 @@ type TradeSvrServer interface {
 	CancelOrder(context.Context, *CancelOrderRequest) (*CancelOrderResponse, error)
 	// GetRecentTrades 最近成交流水（trade_tab 按 trade_time 降序）
 	GetRecentTrades(context.Context, *RecentTradesReq) (*RecentTradesResp, error)
-	// GetRecentSettlements 最近链上结算（上链未实现，当前由 trade-svr 生成 mock）
+	// GetRecentSettlements 最近链上结算（settle_batch_tab 关联 trade_tab 真实数据）
 	GetRecentSettlements(context.Context, *RecentSettlementsReq) (*RecentSettlementsResp, error)
 	mustEmbedUnimplementedTradeSvrServer()
 }

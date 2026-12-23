@@ -61,3 +61,11 @@ COMMENT ON COLUMN trade_tab.clear_status IS '清算总状态：1 清算中 2 清
 COMMENT ON COLUMN trade_tab.last_error IS '最近一次业务性清算失败原因（置失败待人工时记录）';
 COMMENT ON COLUMN trade_tab.created_at IS '成交记录创建时间';
 COMMENT ON COLUMN trade_tab.updated_at IS '清算状态更新时间';
+
+-- 手续费上链（FEE_DESIGN.md）：清算时把双边费用固化到成交行，结算组批读取上链。
+-- 费用 token 口径与清算一致（各边收到的 token）：makerFee = maker 收到额 * maker/taker 费率，
+-- takerFee 同理；列存金额，token 由 isBuy 推导不入库
+ALTER TABLE trade_tab ADD COLUMN IF NOT EXISTS maker_fee NUMERIC(38,18) NOT NULL DEFAULT 0;
+ALTER TABLE trade_tab ADD COLUMN IF NOT EXISTS taker_fee NUMERIC(38,18) NOT NULL DEFAULT 0;
+COMMENT ON COLUMN trade_tab.maker_fee IS 'maker 侧手续费（maker 收到 token 计价，清算时固化，上链划转 feeWallet）';
+COMMENT ON COLUMN trade_tab.taker_fee IS 'taker 侧手续费（taker 收到 token 计价，清算时固化，上链划转 feeWallet）';

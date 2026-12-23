@@ -32,7 +32,10 @@ type TradeTab struct {
 	CreatedAt    time.Time       `gorm:"column:created_at;not null" json:"created_at"`
 	UpdatedAt    time.Time       `gorm:"column:updated_at;not null" json:"updated_at"`
 	LastError    string          `gorm:"column:last_error;not null" json:"last_error"`
-	SettleStatus int16           `gorm:"column:settle_status;not null;comment:链上结算状态：0 未结算（清算完成待上链）1 链上已结算（终态）" json:"settle_status"` // 链上结算状态：0 未结算（清算完成待上链）1 链上已结算（终态）
+	SettleStatus int16           `gorm:"column:settle_status;not null;comment:链上结算状态：0 未结算（清算完成待上链）1 链上已结算（终态）" json:"settle_status"`           // 链上结算状态：0 未结算（清算完成待上链）1 链上已结算（终态）
+	BatchID      string          `gorm:"column:batch_id;not null;comment:所属结算批次 ID（settle_done 消费回填，空串=未结算）" json:"batch_id"`                   // 所属结算批次 ID（settle_done 消费回填，空串=未结算）
+	MakerFee     decimal.Decimal `gorm:"column:maker_fee;not null;comment:maker 侧手续费（maker 收到 token 计价，清算时固化，上链划转 feeWallet）" json:"maker_fee"` // maker 侧手续费（maker 收到 token 计价，清算时固化，上链划转 feeWallet）
+	TakerFee     decimal.Decimal `gorm:"column:taker_fee;not null;comment:taker 侧手续费（taker 收到 token 计价，清算时固化，上链划转 feeWallet）" json:"taker_fee"` // taker 侧手续费（taker 收到 token 计价，清算时固化，上链划转 feeWallet）
 }
 
 // TableName TradeTab's table name

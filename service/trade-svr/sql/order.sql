@@ -24,6 +24,8 @@ CREATE TABLE IF NOT EXISTS order_tab (
 
 CREATE INDEX IF NOT EXISTS idx_order_tab_wallet ON order_tab (wallet, order_id);
 CREATE INDEX IF NOT EXISTS idx_order_tab_market_created ON order_tab (market, created_at);
+-- 对账任务增量扫描按 updated_at 取近窗口订单（2026-12-23，order_reconciler）
+CREATE INDEX IF NOT EXISTS idx_order_tab_updated ON order_tab (updated_at, order_id);
 
 COMMENT ON TABLE order_tab IS '订单表';
 COMMENT ON COLUMN order_tab.order_id IS '订单号';

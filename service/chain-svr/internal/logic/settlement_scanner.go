@@ -27,7 +27,7 @@ import (
 const tradeScanBatchSize = 100
 
 // TradeSettlement 待上链的成交结算数据：从 trade_tab 已清算成交中提取的关键字段，
-// 组装后准备调用智能合约。手续费不在成交表中，合约侧费率处理 todo。
+// 组装后准备调用智能合约（费用为清算时点固化的 maker_fee/taker_fee）
 type TradeSettlement struct {
 	// TradeID 成交 ID（链上结算的幂等键）
 	TradeID int64
@@ -47,6 +47,13 @@ type TradeSettlement struct {
 	Amount decimal.Decimal
 	// QuoteAmount quote 成交额 = price * amount
 	QuoteAmount decimal.Decimal
+	// MakerSide maker 方向（consts.OrderSide）：isBuy = maker 是买方，
+	// 决定双边费用各自落在哪个 token（与 Settle 合约口径一致）
+	MakerSide int16
+	// MakerFee maker 侧手续费（maker 收到 token 计价，清算时固化到 trade_tab）
+	MakerFee decimal.Decimal
+	// TakerFee taker 侧手续费（taker 收到 token 计价，清算时固化到 trade_tab）
+	TakerFee decimal.Decimal
 	// TradeTime 成交历史时间（毫秒）
 	TradeTime int64
 }
@@ -182,6 +189,9 @@ func (s *SettlementScanner) scanOnce() {
 			Price:        row.Price,
 			Amount:       row.Amount,
 			QuoteAmount:  row.QuoteAmount,
+			MakerSide:    row.MakerSide,
+			MakerFee:     row.MakerFee,
+			TakerFee:     row.TakerFee,
 			TradeTime:    row.TradeTime,
 		})
 	}

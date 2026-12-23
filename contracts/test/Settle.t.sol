@@ -3,6 +3,7 @@ pragma solidity ^0.8.20;
 
 import {Test} from "forge-std/Test.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import {Vault} from "../src/Vault.sol";
 import {Settle} from "../src/Settle.sol";
 import {ERC20Mock} from "./mocks/ERC20Mock.sol";
@@ -13,13 +14,28 @@ contract SettleTest is Test {
     ERC20Mock internal tokenA; // base token
     ERC20Mock internal tokenB; // quote token
 
-    address internal operator = makeAddr("operator");
+    // operator 必须持私钥以对 batch 做 EIP-712 签名,取 anvil 默认账户 #0/#1
+    uint256 internal constant OPERATOR_KEY = 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80;
+    uint256 internal constant NEW_OPERATOR_KEY = 0x59c6995e998f97a5a0034912ca6f1079d568cba0a1ee8a0d584b365dd0dc32b;
+    // 非 operator 签名者,用于验证签名主体校验
+    uint256 internal constant OTHER_KEY = 0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a;
+
+    address internal operator;
+    address internal newOperator;
+    address internal otherSigner;
     address internal feeWallet = makeAddr("feeWallet");
     address internal maker = makeAddr("maker");
     address internal taker = makeAddr("taker");
 
     bytes32 internal constant BATCH_ID = bytes32(uint256(1));
     bytes32 internal constant TRADE_ID = bytes32(uint256(100));
+    // 与 src/Settle.sol 常量逐字一致;勿经合约实例读取,helper 里的 external call
+    // 会吃掉 vm.prank/vm.expectRevert 对下一笔调用的绑定
+    bytes32 internal constant TRADE_TYPEHASH = keccak256(
+        "Trade(bytes32 tradeId,address maker,address taker,address baseToken,address quoteToken,uint256 baseAmount,uint256 quoteAmount,uint256 makerFee,uint256 takerFee,bool isBuy)"
+    );
+    bytes32 internal constant BATCH_TYPEHASH =
+        keccak256("SettlementBatch(bytes32 batchId,bytes32 tradesHash,uint256 timestamp)");
     uint256 internal constant BASE_AMOUNT = 100 ether;
     uint256 internal constant QUOTE_AMOUNT = 2_000 ether;
     uint256 internal constant MAKER_FEE = 2 ether;
@@ -27,6 +43,10 @@ contract SettleTest is Test {
     uint256 internal constant FUND = 1_000_000 ether;
 
     function setUp() public {
+        operator = vm.addr(OPERATOR_KEY);
+        newOperator = vm.addr(NEW_OPERATOR_KEY);
+        otherSigner = vm.addr(OTHER_KEY);
+
         vault = new Vault();
         // feeWallet 由构造器初始化,无需再调 updateFeeWallet
         settle = new Settle(operator, payable(address(vault)), feeWallet);
@@ -89,12 +109,65 @@ contract SettleTest is Test {
         view
         returns (Settle.SettlementBatch memory b)
     {
+        b = _signedBatch(_unsignedBatch(trades), OPERATOR_KEY);
+    }
+
+    function _unsignedBatch(Settle.Trade[] memory trades)
+        internal
+        view
+        returns (Settle.SettlementBatch memory b)
+    {
         b = Settle.SettlementBatch({
             batchId: BATCH_ID,
             trades: trades,
             timestamp: block.timestamp,
             operatorSig: ""
         });
+    }
+
+    /// 按 Settle.sol 的 EIP-712("Settle","1.0") 规则对 batch 全部字段签名,
+    /// typehash 读合约公开常量,domain 按 OZ EIP712 规则手动拼装(v5 未暴露 getter)
+    function _signedBatch(Settle.SettlementBatch memory b, uint256 signerKey)
+        internal
+        view
+        returns (Settle.SettlementBatch memory)
+    {
+        bytes32[] memory hs = new bytes32[](b.trades.length);
+        for (uint256 i = 0; i < b.trades.length; i++) {
+            Settle.Trade memory t = b.trades[i];
+            hs[i] = keccak256(
+                abi.encode(
+                    TRADE_TYPEHASH,
+                    t.tradeId,
+                    t.maker,
+                    t.taker,
+                    t.baseToken,
+                    t.quoteToken,
+                    t.baseAmount,
+                    t.quoteAmount,
+                    t.makerFee,
+                    t.takerFee,
+                    t.isBuy
+                )
+            );
+        }
+        bytes32 tradesHash = keccak256(abi.encodePacked(hs));
+
+        bytes32 domainSeparator = keccak256(
+            abi.encode(
+                keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),
+                keccak256(bytes("Settle")),
+                keccak256(bytes("1.0")),
+                block.chainid,
+                address(settle)
+            )
+        );
+        bytes32 structHash = keccak256(abi.encode(BATCH_TYPEHASH, b.batchId, tradesHash, b.timestamp));
+        bytes32 digest = keccak256(abi.encodePacked("\x19\x01", domainSeparator, structHash));
+
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(signerKey, digest);
+        b.operatorSig = abi.encodePacked(r, s, v);
+        return b;
     }
 
     // ======== batchSettle ========
@@ -108,15 +181,16 @@ contract SettleTest is Test {
         vm.prank(operator);
         settle.batchSettle(_makeBatch(trades));
 
-        // base: taker -> maker
-        assertEq(vault.getTokenBalance(maker, address(tokenA)), FUND + BASE_AMOUNT);
+        // base: taker -> maker;maker 费从收到的 base 扣（与链下清算口径一致）
+        assertEq(vault.getTokenBalance(maker, address(tokenA)), FUND + BASE_AMOUNT - MAKER_FEE);
         assertEq(vault.getTokenBalance(taker, address(tokenA)), FUND - BASE_AMOUNT);
-        // quote: maker -> taker,双边手续费划给 feeWallet
-        assertEq(vault.getTokenBalance(maker, address(tokenB)), FUND - QUOTE_AMOUNT - MAKER_FEE);
+        // quote: maker -> taker;taker 费从收到的 quote 扣
+        assertEq(vault.getTokenBalance(maker, address(tokenB)), FUND - QUOTE_AMOUNT);
         assertEq(vault.getTokenBalance(taker, address(tokenB)), FUND + QUOTE_AMOUNT - TAKER_FEE);
-        assertEq(vault.getTokenBalance(feeWallet, address(tokenB)), MAKER_FEE + TAKER_FEE);
-        assertEq(settle.getFeeBalance(address(tokenB)), MAKER_FEE + TAKER_FEE);
-        assertEq(settle.getFeeBalance(address(tokenA)), 0);
+        assertEq(vault.getTokenBalance(feeWallet, address(tokenA)), MAKER_FEE);
+        assertEq(vault.getTokenBalance(feeWallet, address(tokenB)), TAKER_FEE);
+        assertEq(settle.getFeeBalance(address(tokenA)), MAKER_FEE);
+        assertEq(settle.getFeeBalance(address(tokenB)), TAKER_FEE);
     }
 
     function test_BatchSettle_SellTrade_WithFees() public {
@@ -126,14 +200,16 @@ contract SettleTest is Test {
         vm.prank(operator);
         settle.batchSettle(_makeBatch(trades));
 
-        // base: maker -> taker
+        // base: maker -> taker;taker 费从收到的 base 扣
         assertEq(vault.getTokenBalance(maker, address(tokenA)), FUND - BASE_AMOUNT);
-        assertEq(vault.getTokenBalance(taker, address(tokenA)), FUND + BASE_AMOUNT);
-        // quote: taker -> maker,双边手续费划给 feeWallet
+        assertEq(vault.getTokenBalance(taker, address(tokenA)), FUND + BASE_AMOUNT - TAKER_FEE);
+        // quote: taker -> maker;maker 费从收到的 quote 扣
         assertEq(vault.getTokenBalance(maker, address(tokenB)), FUND + QUOTE_AMOUNT - MAKER_FEE);
-        assertEq(vault.getTokenBalance(taker, address(tokenB)), FUND - QUOTE_AMOUNT - TAKER_FEE);
-        assertEq(vault.getTokenBalance(feeWallet, address(tokenB)), MAKER_FEE + TAKER_FEE);
-        assertEq(settle.getFeeBalance(address(tokenB)), MAKER_FEE + TAKER_FEE);
+        assertEq(vault.getTokenBalance(taker, address(tokenB)), FUND - QUOTE_AMOUNT);
+        assertEq(vault.getTokenBalance(feeWallet, address(tokenA)), TAKER_FEE);
+        assertEq(vault.getTokenBalance(feeWallet, address(tokenB)), MAKER_FEE);
+        assertEq(settle.getFeeBalance(address(tokenA)), TAKER_FEE);
+        assertEq(settle.getFeeBalance(address(tokenB)), MAKER_FEE);
     }
 
     function test_BatchSettle_SellTrade_NoFees() public {
@@ -192,9 +268,20 @@ contract SettleTest is Test {
     function test_RevertIf_BatchSettle_NotOperator() public {
         Settle.Trade[] memory trades = new Settle.Trade[](1);
         trades[0] = _buyTrade();
+        // batch 由非 operator 私钥签名,recovered 地址不匹配
         vm.prank(maker);
-        vm.expectRevert(Settle.NoAuthError.selector);
-        settle.batchSettle(_makeBatch(trades));
+        vm.expectRevert(bytes("invalid operator signature"));
+        settle.batchSettle(_signedBatch(_unsignedBatch(trades), OTHER_KEY));
+    }
+
+    function test_RevertIf_BatchSettle_EmptySignature() public {
+        Settle.Trade[] memory trades = new Settle.Trade[](1);
+        trades[0] = _buyTrade();
+        vm.prank(operator);
+        vm.expectRevert(
+            abi.encodeWithSelector(ECDSA.ECDSAInvalidSignatureLength.selector, 0)
+        );
+        settle.batchSettle(_unsignedBatch(trades));
     }
 
     // ======== 去重 ========
@@ -244,9 +331,10 @@ contract SettleTest is Test {
         vm.startPrank(operator);
         settle.batchSettle(_makeBatch(trades));
 
-        // 新 batchId 但复用已结算的 tradeId
-        Settle.SettlementBatch memory batch2 = _makeBatch(trades);
+        // 新 batchId 但复用已结算的 tradeId;batchId 入签,改动后必须重新签名
+        Settle.SettlementBatch memory batch2 = _unsignedBatch(trades);
         batch2.batchId = bytes32(uint256(2));
+        batch2 = _signedBatch(batch2, OPERATOR_KEY);
         vm.expectRevert(Settle.DuplicatedTradeError.selector);
         settle.batchSettle(batch2);
         vm.stopPrank();
@@ -301,6 +389,40 @@ contract SettleTest is Test {
         assertEq(vault.getTokenBalance(taker, address(tokenB)), FUND);
     }
 
+    function test_RevertIf_BatchSettle_FeeExceedsReceivedIsAtomic() public {
+        // maker 费用超过其收到额度（收到 base = FUND + BASE_AMOUNT）：从收到 token
+        // 扣费失败，整批回滚（含已执行的对向划转），不产生部分结算
+        Settle.Trade[] memory trades = new Settle.Trade[](1);
+        Settle.Trade memory t = _buyTrade();
+        t.makerFee = FUND + BASE_AMOUNT + 1 ether;
+        t.takerFee = 0;
+        trades[0] = t;
+
+        vm.prank(operator);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                Vault.InsufficientBalance.selector,
+                address(tokenA),
+                FUND + BASE_AMOUNT + 1 ether,
+                FUND + BASE_AMOUNT
+            )
+        );
+        settle.batchSettle(_makeBatch(trades));
+
+        // 整批回滚：无余额变动、无批次标记
+        assertEq(vault.getTokenBalance(maker, address(tokenA)), FUND);
+        assertEq(vault.getTokenBalance(taker, address(tokenB)), FUND);
+        assertEq(settle.getFeeBalance(address(tokenA)), 0);
+
+        // 同 batchId 可重试（批次未标记），正常费用后成功
+        Settle.Trade memory t2 = _buyTrade();
+        trades[0] = t2;
+        vm.prank(operator);
+        settle.batchSettle(_makeBatch(trades));
+        assertEq(vault.getTokenBalance(feeWallet, address(tokenA)), MAKER_FEE);
+        assertEq(vault.getTokenBalance(feeWallet, address(tokenB)), TAKER_FEE);
+    }
+
     function testFuzz_BatchSettle_BuyTrade(
         uint256 baseAmount,
         uint256 quoteAmount,
@@ -323,18 +445,20 @@ contract SettleTest is Test {
         vm.prank(operator);
         settle.batchSettle(_makeBatch(trades));
 
-        assertEq(vault.getTokenBalance(maker, address(tokenA)), FUND + baseAmount);
+        // buy：maker 费记收到的 base，taker 费记收到的 quote
+        assertEq(vault.getTokenBalance(maker, address(tokenA)), FUND + baseAmount - makerFee);
         assertEq(vault.getTokenBalance(taker, address(tokenA)), FUND - baseAmount);
-        assertEq(vault.getTokenBalance(maker, address(tokenB)), FUND - quoteAmount - makerFee);
+        assertEq(vault.getTokenBalance(maker, address(tokenB)), FUND - quoteAmount);
         assertEq(vault.getTokenBalance(taker, address(tokenB)), FUND + quoteAmount - takerFee);
-        assertEq(vault.getTokenBalance(feeWallet, address(tokenB)), makerFee + takerFee);
-        assertEq(settle.getFeeBalance(address(tokenB)), makerFee + takerFee);
+        assertEq(vault.getTokenBalance(feeWallet, address(tokenA)), makerFee);
+        assertEq(vault.getTokenBalance(feeWallet, address(tokenB)), takerFee);
+        assertEq(settle.getFeeBalance(address(tokenA)), makerFee);
+        assertEq(settle.getFeeBalance(address(tokenB)), takerFee);
     }
 
     // ======== updateOperator / updateFeeWallet ========
 
     function test_UpdateOperator_TakesEffect() public {
-        address newOperator = makeAddr("newOperator");
         Settle.Trade[] memory trades = new Settle.Trade[](1);
         Settle.Trade memory t = _buyTrade();
         t.makerFee = 0;
@@ -343,13 +467,13 @@ contract SettleTest is Test {
 
         settle.updateOperator(newOperator);
 
-        // 新 operator 可结算
+        // 新 operator 的私钥签名可结算
         vm.prank(newOperator);
-        settle.batchSettle(_makeBatch(trades));
+        settle.batchSettle(_signedBatch(_unsignedBatch(trades), NEW_OPERATOR_KEY));
 
-        // 旧 operator 失效,同 batchId 再次结算被拒
+        // 旧 operator 私钥签名失效,同 batchId 再次结算被拒
         vm.prank(operator);
-        vm.expectRevert(Settle.NoAuthError.selector);
+        vm.expectRevert(bytes("invalid operator signature"));
         settle.batchSettle(_makeBatch(trades));
     }
 
@@ -384,7 +508,10 @@ contract SettleTest is Test {
         vm.prank(operator);
         settle.batchSettle(_makeBatch(trades));
 
-        assertEq(vault.getTokenBalance(newFeeWallet, address(tokenB)), MAKER_FEE + TAKER_FEE);
+        // buy：maker 费记 base，taker 费记 quote，双币费用都划给新 feeWallet
+        assertEq(vault.getTokenBalance(newFeeWallet, address(tokenA)), MAKER_FEE);
+        assertEq(vault.getTokenBalance(newFeeWallet, address(tokenB)), TAKER_FEE);
+        assertEq(vault.getTokenBalance(feeWallet, address(tokenA)), 0);
         assertEq(vault.getTokenBalance(feeWallet, address(tokenB)), 0);
     }
 }

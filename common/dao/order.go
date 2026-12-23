@@ -3,6 +3,7 @@ package dao
 import (
 	"context"
 	"strings"
+	"time"
 
 	"hybrid-ex/common/consts"
 	"hybrid-ex/common/dao/model"
@@ -33,6 +34,11 @@ type OrderDAO interface {
 	// FindOpenOrdersByWallet 指定钱包查询全部未终态订单：初始（PENDING）+ 未完全
 	// 成交（PARTIAL_FILLED），按创建时间升序返回；无挂单返回空切片
 	FindOpenOrdersByWallet(ctx context.Context, wallet string) ([]*Order, error)
+	// FindUpdatedSince 增量扫描：updated_at >= since 且 (updated_at, order_id) 位组
+	// 比较大于游标的订单，按 (updated_at, order_id) 升序取 limit 条（对账扫描用，
+	// 游标取上一批最后一条即可顺序翻页；order_id 兜底同一毫秒批量的边界）
+	FindUpdatedSince(ctx context.Context, since time.Time,
+		cursor time.Time, cursorOrderID string, limit int) ([]*Order, error)
 }
 
 type orderDAO struct {
@@ -133,4 +139,20 @@ func (d *orderDAO) FindOpenOrdersByWallet(ctx context.Context, wallet string) ([
 		).
 		Order(d.q.OrderTab.CreatedAt).
 		Find()
+}
+
+// FindUpdatedSince 增量扫描：updated_at >= since 且 (updated_at, order_id) 位组
+// 比较大于游标的订单，按 (updated_at, order_id) 升序取 limit 条。对账扫描用，
+// 游标传上一批最后一条即可顺序翻页，order_id 兜底同一毫秒批量的边界。
+func (d *orderDAO) FindUpdatedSince(ctx context.Context, since time.Time,
+	cursor time.Time, cursorOrderID string, limit int) ([]*Order, error) {
+	// 位组比较走原生 SQL（gen 无 Or 组合条件的表达式 API），表名由 UnderlyingDB 携带
+	var rows []*Order
+	err := d.q.OrderTab.WithContext(ctx).UnderlyingDB().
+		Where("updated_at >= ?", since).
+		Where("(updated_at, order_id) > (?, ?)", cursor, cursorOrderID).
+		Order("updated_at asc, order_id asc").
+		Limit(limit).
+		Find(&rows).Error
+	return rows, err
 }

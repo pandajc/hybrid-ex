@@ -134,6 +134,9 @@ func (s *ForceWithdrawConsumer) handle(ctx context.Context, fw *mq.ForceWithdraw
 			fmt.Sprintf(consts.RedisKeyOrderFreeze, o.Wallet, o.OrderID),
 			fmt.Sprintf(consts.RedisKeyBalance, o.Wallet, freezeToken),
 			consts.RedisKeyOutboxCancelPending,
+			fmt.Sprintf(consts.RedisKeyUserPending, o.Wallet),
+			consts.RedisKeyGlobalPending,
+			fmt.Sprintf(consts.RedisKeyUserOpenOrders, o.Wallet),
 			o.OrderID, o.Wallet)
 		if err != nil {
 			return fmt.Errorf("cancel order %s: %w", o.OrderID, err)

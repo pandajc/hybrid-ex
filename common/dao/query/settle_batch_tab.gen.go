@@ -33,6 +33,7 @@ func newSettleBatchTab(db *gorm.DB, opts ...gen.DOOption) settleBatchTab {
 	_settleBatchTab.CreatedAt = field.NewTime(tableName, "created_at")
 	_settleBatchTab.Status = field.NewInt16(tableName, "status")
 	_settleBatchTab.TxHash = field.NewString(tableName, "tx_hash")
+	_settleBatchTab.SettledAt = field.NewInt64(tableName, "settled_at")
 
 	_settleBatchTab.fillFieldMap()
 
@@ -49,6 +50,7 @@ type settleBatchTab struct {
 	CreatedAt field.Time   // 组批时间
 	Status    field.Int16  // 提交状态：0 已组批待提交 1 已提交上链（tx 确认成功）2 提交失败（tx revert，待人工）
 	TxHash    field.String // batchSettle 交易哈希（提交确认后回填，空串=未确认）
+	SettledAt field.Int64  // 链上结算确认时间（BatchSettleEvent timestamp，毫秒，0=未确认）
 
 	fieldMap map[string]field.Expr
 }
@@ -71,6 +73,7 @@ func (s *settleBatchTab) updateTableName(table string) *settleBatchTab {
 	s.CreatedAt = field.NewTime(table, "created_at")
 	s.Status = field.NewInt16(table, "status")
 	s.TxHash = field.NewString(table, "tx_hash")
+	s.SettledAt = field.NewInt64(table, "settled_at")
 
 	s.fillFieldMap()
 
@@ -99,13 +102,14 @@ func (s *settleBatchTab) GetFieldByName(fieldName string) (field.OrderExpr, bool
 }
 
 func (s *settleBatchTab) fillFieldMap() {
-	s.fieldMap = make(map[string]field.Expr, 6)
+	s.fieldMap = make(map[string]field.Expr, 7)
 	s.fieldMap["batch_id"] = s.BatchID
 	s.fieldMap["trade_ids"] = s.TradeIds
 	s.fieldMap["count"] = s.Count
 	s.fieldMap["created_at"] = s.CreatedAt
 	s.fieldMap["status"] = s.Status
 	s.fieldMap["tx_hash"] = s.TxHash
+	s.fieldMap["settled_at"] = s.SettledAt
 }
 
 func (s settleBatchTab) clone(db *gorm.DB) settleBatchTab {

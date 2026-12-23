@@ -177,6 +177,12 @@ func (c *TradeClearing) execOpTx(ctx context.Context, tx *gorm.DB, row *dao.Trad
 		if err := c.writeFlowTx(ctx, tx, row, op); err != nil {
 			return err
 		}
+		if op == dao.ClearOpFee {
+			// 费用固化到成交行（同事务）：结算组批只读取固化值，费率后续变更不影响
+			if err := c.persistFeesTx(ctx, tx, row); err != nil {
+				return err
+			}
+		}
 		return nil // 占位行+流水同事务提交生效 —— 行存在即操作成功
 	}
 	if errors.Is(luaErr, lua.ErrInsufficientBalance) {
@@ -265,7 +271,10 @@ func (c *TradeClearing) clearSide(ctx context.Context, row *dao.Trade, op dao.Tr
 	boughtKey := fmt.Sprintf(consts.RedisKeyBalance, wallet, boughtToken)
 	freezeKey := fmt.Sprintf(consts.RedisKeyOrderFreeze, wallet, orderId)
 	tradeKey := strconv.FormatInt(row.TradeID, 10)
-	if err := lua.ClearTrade(ctx, c.svcCtx.Rdb, soldKey, boughtKey, freezeKey, soldAmount, boughtNet, tradeKey, c.idemTTL); err != nil {
+	userPendingKey := fmt.Sprintf(consts.RedisKeyUserPending, wallet)
+	globalPendingKey := consts.RedisKeyGlobalPending
+	if err := lua.ClearTrade(ctx, c.svcCtx.Rdb, soldKey, boughtKey, freezeKey,
+		userPendingKey, globalPendingKey, soldAmount, boughtNet, tradeKey, c.idemTTL); err != nil {
 		return err
 	}
 	logc.Infof(ctx, "trade cleared, tradeId: %v, op: %v, wallet: %v, sold: %v %s, boughtNet: %v %s, fee: %v",
@@ -275,21 +284,14 @@ func (c *TradeClearing) clearSide(ctx context.Context, row *dao.Trade, op dao.Tr
 
 // clearFee 手续费入账：买方费入 ex:fee:{base}，卖方费入 ex:fee:{quote}，
 // 同一 tradeKey 每条腿只入账一次（Redis 幂等键按余额 key 隔离，互不冲突）。
+// 费用金额统一由 tradeFeesOf 计算（单一事实来源），同一结果同时固化到成交行
+// （persistFeesTx，见 execOpTx），上链结算按固化值划转
 func (c *TradeClearing) clearFee(ctx context.Context, row *dao.Trade) error {
 	base, quote, err := splitMarket(row.Market)
 	if err != nil {
 		return err
 	}
-	buyerRate := c.makerRate
-	if consts.OrderSide(row.TakerSide) == consts.OrderSideBid {
-		buyerRate = c.takerRate
-	}
-	buyerFee := row.Amount.Mul(buyerRate)
-	sellerRate := c.makerRate
-	if consts.OrderSide(row.TakerSide) == consts.OrderSideAsk {
-		sellerRate = c.takerRate
-	}
-	sellerFee := row.QuoteAmount.Mul(sellerRate)
+	makerFee, takerFee, buyerFee, sellerFee := tradeFeesOf(row, c.makerRate, c.takerRate)
 	tradeKey := strconv.FormatInt(row.TradeID, 10)
 	if buyerFee.Sign() > 0 {
 		feeKey := fmt.Sprintf(consts.RedisKeyFee, base)
@@ -303,8 +305,42 @@ func (c *TradeClearing) clearFee(ctx context.Context, row *dao.Trade) error {
 			return err
 		}
 	}
-	logc.Infof(ctx, "trade fee credited, tradeId: %v, buyerFee: %v %s, sellerFee: %v %s",
-		row.TradeID, buyerFee.String(), base, sellerFee.String(), quote)
+	logc.Infof(ctx, "trade fee credited, tradeId: %v, buyerFee: %v %s, sellerFee: %v %s, makerFee: %v, takerFee: %v",
+		row.TradeID, buyerFee.String(), base, sellerFee.String(), quote, makerFee.String(), takerFee.String())
+	return nil
+}
+
+// tradeFeesOf 按清算口径计算双边费用（纯函数，费率定价点）：
+// 买方费 = 买方收到额(base) * 买方角色费率，卖方费 = 卖方收到额(quote) * 卖方角色费率。
+// 返回值同时给出合约字段视角的 maker/taker 侧费用（maker 买则 makerFee=buyerFee，
+// 否则 makerFee=sellerFee；takerFee 取另一侧），上链划转与链下入账共用此结果
+func tradeFeesOf(row *dao.Trade, makerRate, takerRate decimal.Decimal) (
+	makerFee, takerFee, buyerFee, sellerFee decimal.Decimal) {
+	takerIsBuyer := consts.OrderSide(row.TakerSide) == consts.OrderSideBid
+	buyerRate := makerRate
+	if takerIsBuyer {
+		buyerRate = takerRate // 买方是 taker
+	}
+	buyerFee = row.Amount.Mul(buyerRate)
+	sellerRate := makerRate
+	if !takerIsBuyer {
+		sellerRate = takerRate // 卖方是 taker
+	}
+	sellerFee = row.QuoteAmount.Mul(sellerRate)
+	if takerIsBuyer {
+		return sellerFee, buyerFee, buyerFee, sellerFee // maker 是卖方
+	}
+	return buyerFee, sellerFee, buyerFee, sellerFee // maker 是买方
+}
+
+// persistFeesTx 清算时点把双边费用固化到成交行（与占位行同一事务提交）。
+// 费率配置后续变更不影响已清算成交的上链费用——结算组批只读取固化值
+func (c *TradeClearing) persistFeesTx(ctx context.Context, tx *gorm.DB, row *dao.Trade) error {
+	makerFee, takerFee, _, _ := tradeFeesOf(row, c.makerRate, c.takerRate)
+	tradeTx := dao.NewTradeDAO(tx)
+	if err := tradeTx.UpdateFees(ctx, row.TradeID, makerFee, takerFee); err != nil {
+		return fmt.Errorf("update trade fees, tradeId %d: %w", row.TradeID, err)
+	}
 	return nil
 }
 
@@ -344,7 +380,8 @@ func (c *TradeClearing) applyOrders(ctx context.Context, row *dao.Trade) error {
 // 的清算分支操作）：mark_order_traded Lua 原子执行，CANCELED 终态不被成交改写
 func (c *TradeClearing) markOrderTradedRedis(ctx context.Context, wallet, orderId, status string) error {
 	orderKey := fmt.Sprintf(consts.RedisKeyOrder, wallet, orderId)
-	if err := lua.MarkOrderTraded(ctx, c.svcCtx.Rdb, orderKey, status); err != nil {
+	userOpenOrdersKey := fmt.Sprintf(consts.RedisKeyUserOpenOrders, wallet)
+	if err := lua.MarkOrderTraded(ctx, c.svcCtx.Rdb, orderKey, userOpenOrdersKey, orderId, status); err != nil {
 		return fmt.Errorf("mark order traded redis, orderId: %s: %w", orderId, err)
 	}
 	return nil

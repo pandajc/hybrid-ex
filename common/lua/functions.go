@@ -68,6 +68,45 @@ func (e *InsufficientBalanceError) Is(target error) bool {
 	return ok
 }
 
+// LimitExceededError 下单限额校验未通过（create_order Lua 侧拒绝，未做任何变更）。
+// Kind 为具体限额项，与 ErrExceed* 哨兵配合 errors.Is 判断
+type LimitExceededError struct {
+	Kind string
+}
+
+func (e *LimitExceededError) Error() string {
+	switch e.Kind {
+	case KindMaxOpenOrders:
+		return "exceed max open orders"
+	case KindUserPendingLimit:
+		return "exceed user pending limit"
+	case KindGlobalPendingLimit:
+		return "exceed global pending limit"
+	}
+	return "exceed limit " + e.Kind
+}
+
+func (e *LimitExceededError) Is(target error) bool {
+	_, ok := target.(*LimitExceededError)
+	return ok
+}
+
+// 限额错误哨兵与 Lua 侧错误串对应（mapTransferResult 按串映射）
+const (
+	KindMaxOpenOrders      = "max_open_orders"
+	KindUserPendingLimit   = "user_pending_limit"
+	KindGlobalPendingLimit = "global_pending_limit"
+)
+
+// ErrExceedMaxOpenOrders 挂单数超限
+var ErrExceedMaxOpenOrders = &LimitExceededError{Kind: KindMaxOpenOrders}
+
+// ErrExceedUserPendingLimit 单用户 pending 占用超限
+var ErrExceedUserPendingLimit = &LimitExceededError{Kind: KindUserPendingLimit}
+
+// ErrExceedGlobalPendingLimit 全局 pending 占用超限
+var ErrExceedGlobalPendingLimit = &LimitExceededError{Kind: KindGlobalPendingLimit}
+
 // Load 加载（或更新）Lua function 库到 Redis，服务启动时调用一次。
 // 注意 Redis Cluster 下 FUNCTION 命令只作用于执行的节点，需保证所有节点已加载。
 func Load(ctx context.Context, rdb red.Cmdable) error {
@@ -123,6 +162,18 @@ func mapTransferResult(err error) error {
 		// create_order 的余额检查合并了 settled+pending，返回不带字段名的错误
 		if err.Error() == "insufficient balance" {
 			return &InsufficientBalanceError{}
+		}
+		// create_order 限额三检查的拒绝串 → 限额错误（未做任何变更，可按需重试或拒绝）
+		const kindMaxOpen = "exceed max open orders"
+		const kindUser = "exceed user pending limit"
+		const kindGlobal = "exceed global pending limit"
+		switch err.Error() {
+		case kindMaxOpen:
+			return &LimitExceededError{Kind: KindMaxOpenOrders}
+		case kindUser:
+			return &LimitExceededError{Kind: KindUserPendingLimit}
+		case kindGlobal:
+			return &LimitExceededError{Kind: KindGlobalPendingLimit}
 		}
 		return err
 	}
@@ -222,12 +273,13 @@ const (
 // keys = [卖出token余额key, 买入token余额key, 订单冻结记录key]，幂等键存于卖出侧 key:idem:{tradeKey}，
 // 同一 tradeKey 只清算一次，冻结不足返回 ErrInsufficientBalance 且不占用幂等键。
 // 手续费不在本方法内处理：调用方算好净额与手续费后，分别调 ClearTrade 和 CreditFee。
-func ClearTrade(ctx context.Context, rdb *zeroredis.Redis, soldKey, boughtKey, freezeKey string,
+func ClearTrade(ctx context.Context, rdb *zeroredis.Redis, soldKey, boughtKey, freezeKey,
+	userPendingKey, globalPendingKey string,
 	soldAmount, boughtNet decimal.Decimal, tradeKey string, idemTTL time.Duration) error {
 	if err := validateIdem(tradeKey, idemTTL); err != nil {
 		return err
 	}
-	args := []any{"fcall", FuncClearTrade, 3, soldKey, boughtKey, freezeKey,
+	args := []any{"fcall", FuncClearTrade, 5, soldKey, boughtKey, freezeKey, userPendingKey, globalPendingKey,
 		toScaled(soldAmount), toScaled(boughtNet), nowUnixMilli(), tradeKey, idemTTL.Milliseconds()}
 	_, err := rdb.DoCtx(ctx, args...)
 	return mapTransferResult(err)
@@ -255,7 +307,8 @@ const FuncCreateOrder = "create_order"
 // CreateOrderParams 对应 ex.lua create_order 的 args 约定。
 // Wallet/Token/Amount/OrderID 为核心字段；FromSettled=true 时余额优先从 settled_available 冻结，
 // 不够再扣 pending_available。防重放：nonceKey 过期期内同一订单重复提交返回成功且不重复冻结，
-// NonceTTL 必须为正。三个限额字段 Lua 侧为 TODO，参数先行占位。
+// NonceTTL 必须为正。限额三字段（'0'/0 = 不限制，维护恒为开启）：
+// 超限返回对应 ErrExceed*，未做任何变更可重试。
 type CreateOrderParams struct {
 	Wallet             string          // args[1] 钱包地址
 	Token              string          // args[2] 卖出（冻结）的 token
@@ -265,9 +318,9 @@ type CreateOrderParams struct {
 	OrderJSON          string          // args[6] 完整订单 JSON，写入订单记录
 	ShardID            string          // args[7] 撮合分片
 	NonceTTL           time.Duration   // args[8] 防重放 nonce 过期时间，必须为正
-	UserPendingLimit   decimal.Decimal // args[10] 单用户 pending 限额（Lua TODO）
-	GlobalPendingLimit decimal.Decimal // args[11] 全局 pending 限额（Lua TODO）
-	MaxOpenOrders      int64           // args[12] 最大挂单数（Lua TODO）
+	UserPendingLimit   decimal.Decimal // args[10] 单用户 pending 冻结占用限额，"0" 不限制
+	GlobalPendingLimit decimal.Decimal // args[11] 全局 pending 冻结占用限额，"0" 不限制
+	MaxOpenOrders      int64           // args[12] 最大挂单数，0 不限制
 }
 
 // CreateOrder 下单：校验并冻结余额（先 settled 后 pending），写订单冻结记录与订单记录，
@@ -287,7 +340,9 @@ func CreateOrder(ctx context.Context, rdb *zeroredis.Redis,
 		p.Wallet, p.Token, toScaled(p.Amount), p.OrderID,
 		boolArg(p.FromSettled), p.OrderJSON, p.ShardID, p.NonceTTL.Milliseconds(),
 		nowUnixMilli(),
-		p.UserPendingLimit.String(), p.GlobalPendingLimit.String(), p.MaxOpenOrders,
+		// 限额与金额同口径：转 scale 10^8 整数字符串（此前占位 0 时 .String() 恰好
+		// 也是 "0" 未暴露口径不一致）
+		toScaled(p.UserPendingLimit), toScaled(p.GlobalPendingLimit), p.MaxOpenOrders,
 	}
 	fcall := append([]any{"fcall", FuncCreateOrder, 8,
 		balKey, freezeKey, nonceKey, outboxKey, outboxPendingKey,
@@ -314,10 +369,11 @@ const (
 )
 
 // MarkOrderTraded 成交回写 Redis 订单状态（FILLED/PARTIAL_FILLED），CANCELED 终态
-// 不被改写（取消竞态下的成交：订单保持已取消，资金流转由清算照常完成）
-func MarkOrderTraded(ctx context.Context, rdb *zeroredis.Redis, orderKey, status string) error {
-	_, err := rdb.DoCtx(ctx, "fcall", FuncMarkOrderTraded, 1, orderKey,
-		status, nowUnixMilli())
+// 不被改写（取消竞态下的成交：订单保持已取消，资金流转由清算照常完成）；
+// 流转到 FILLED 时从挂单集合移除该单（PARTIAL_FILLED 仍占用挂单名额）
+func MarkOrderTraded(ctx context.Context, rdb *zeroredis.Redis, orderKey, userOpenOrdersKey, orderId, status string) error {
+	_, err := rdb.DoCtx(ctx, "fcall", FuncMarkOrderTraded, 2, orderKey, userOpenOrdersKey,
+		status, nowUnixMilli(), orderId)
 	return mapTransferResult(err)
 }
 
@@ -345,11 +401,16 @@ func fcallStatus(ctx context.Context, rdb *zeroredis.Redis, args []any) (string,
 //	  返回 "requested"（异步经撮合确认后由 FinalizeCancel 解冻）；
 //	已是 CANCELED → "duplicate"（重复请求幂等）。
 //
-// keys = [订单记录key, 冻结记录key, 余额key, cancel outbox pending list key]
+// keys = [订单记录key, 冻结记录key, 余额key, cancel outbox pending list key,
+// user pending计数key, global pending计数key, 挂单集合key]（PENDING 直接取消分支
+// 需要后三个 key 维护限额计数与挂单集合）
 func CancelOrder(ctx context.Context, rdb *zeroredis.Redis,
-	orderKey, freezeKey, balanceKey, cancelPendingKey, orderId, wallet string) (string, error) {
-	return fcallStatus(ctx, rdb, []any{"fcall", FuncCancelOrder, 4,
+	orderKey, freezeKey, balanceKey, cancelPendingKey,
+	userPendingKey, globalPendingKey, userOpenOrdersKey string,
+	orderId, wallet string) (string, error) {
+	return fcallStatus(ctx, rdb, []any{"fcall", FuncCancelOrder, 7,
 		orderKey, freezeKey, balanceKey, cancelPendingKey,
+		userPendingKey, globalPendingKey, userOpenOrdersKey,
 		orderId, wallet, nowUnixMilli()})
 }
 
@@ -364,14 +425,20 @@ func ClaimRelayOrder(ctx context.Context, rdb *zeroredis.Redis, orderKey string)
 // MarkSentOrCancel relay 投递前原子检查（防「取消插入 relay 处理中窗口」）：
 // CANCEL_REQUESTED → 不投递，解冻置 CANCELED 返回 "canceled"；
 // 其他 → 置 SENT 返回 "sent"（调用方发撮合 MQ）
-func MarkSentOrCancel(ctx context.Context, rdb *zeroredis.Redis, orderKey, freezeKey, balanceKey string) (string, error) {
-	return fcallStatus(ctx, rdb, []any{"fcall", FuncMarkSentOrCancel, 3,
-		orderKey, freezeKey, balanceKey, nowUnixMilli()})
+func MarkSentOrCancel(ctx context.Context, rdb *zeroredis.Redis, orderKey, freezeKey, balanceKey,
+	userPendingKey, globalPendingKey, userOpenOrdersKey, orderId string) (string, error) {
+	return fcallStatus(ctx, rdb, []any{"fcall", FuncMarkSentOrCancel, 6,
+		orderKey, freezeKey, balanceKey,
+		userPendingKey, globalPendingKey, userOpenOrdersKey,
+		orderId, nowUnixMilli()})
 }
 
 // FinalizeCancel 撮合取消确认（取消结果消费调用）：解冻冻结记录余量、订单置
 // CANCELED，返回 "canceled"；重复结果消息返回 "duplicate"
-func FinalizeCancel(ctx context.Context, rdb *zeroredis.Redis, balanceKey, freezeKey, orderKey string) (string, error) {
-	return fcallStatus(ctx, rdb, []any{"fcall", FuncFinalizeCancel, 3,
-		balanceKey, freezeKey, orderKey, nowUnixMilli()})
+func FinalizeCancel(ctx context.Context, rdb *zeroredis.Redis, balanceKey, freezeKey, orderKey,
+	userPendingKey, globalPendingKey, userOpenOrdersKey, orderId string) (string, error) {
+	return fcallStatus(ctx, rdb, []any{"fcall", FuncFinalizeCancel, 6,
+		balanceKey, freezeKey, orderKey,
+		userPendingKey, globalPendingKey, userOpenOrdersKey,
+		orderId, nowUnixMilli()})
 }

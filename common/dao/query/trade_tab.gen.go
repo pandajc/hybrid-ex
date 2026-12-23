@@ -46,6 +46,9 @@ func newTradeTab(db *gorm.DB, opts ...gen.DOOption) tradeTab {
 	_tradeTab.UpdatedAt = field.NewTime(tableName, "updated_at")
 	_tradeTab.LastError = field.NewString(tableName, "last_error")
 	_tradeTab.SettleStatus = field.NewInt16(tableName, "settle_status")
+	_tradeTab.BatchID = field.NewString(tableName, "batch_id")
+	_tradeTab.MakerFee = field.NewField(tableName, "maker_fee")
+	_tradeTab.TakerFee = field.NewField(tableName, "taker_fee")
 
 	_tradeTab.fillFieldMap()
 
@@ -74,7 +77,10 @@ type tradeTab struct {
 	CreatedAt    field.Time
 	UpdatedAt    field.Time
 	LastError    field.String
-	SettleStatus field.Int16 // 链上结算状态：0 未结算（清算完成待上链）1 链上已结算（终态）
+	SettleStatus field.Int16  // 链上结算状态：0 未结算（清算完成待上链）1 链上已结算（终态）
+	BatchID      field.String // 所属结算批次 ID（settle_done 消费回填，空串=未结算）
+	MakerFee     field.Field  // maker 侧手续费（maker 收到 token 计价，清算时固化，上链划转 feeWallet）
+	TakerFee     field.Field  // taker 侧手续费（taker 收到 token 计价，清算时固化，上链划转 feeWallet）
 
 	fieldMap map[string]field.Expr
 }
@@ -110,6 +116,9 @@ func (t *tradeTab) updateTableName(table string) *tradeTab {
 	t.UpdatedAt = field.NewTime(table, "updated_at")
 	t.LastError = field.NewString(table, "last_error")
 	t.SettleStatus = field.NewInt16(table, "settle_status")
+	t.BatchID = field.NewString(table, "batch_id")
+	t.MakerFee = field.NewField(table, "maker_fee")
+	t.TakerFee = field.NewField(table, "taker_fee")
 
 	t.fillFieldMap()
 
@@ -134,7 +143,7 @@ func (t *tradeTab) GetFieldByName(fieldName string) (field.OrderExpr, bool) {
 }
 
 func (t *tradeTab) fillFieldMap() {
-	t.fieldMap = make(map[string]field.Expr, 19)
+	t.fieldMap = make(map[string]field.Expr, 22)
 	t.fieldMap["trade_id"] = t.TradeID
 	t.fieldMap["market"] = t.Market
 	t.fieldMap["price"] = t.Price
@@ -154,6 +163,9 @@ func (t *tradeTab) fillFieldMap() {
 	t.fieldMap["updated_at"] = t.UpdatedAt
 	t.fieldMap["last_error"] = t.LastError
 	t.fieldMap["settle_status"] = t.SettleStatus
+	t.fieldMap["batch_id"] = t.BatchID
+	t.fieldMap["maker_fee"] = t.MakerFee
+	t.fieldMap["taker_fee"] = t.TakerFee
 }
 
 func (t tradeTab) clone(db *gorm.DB) tradeTab {

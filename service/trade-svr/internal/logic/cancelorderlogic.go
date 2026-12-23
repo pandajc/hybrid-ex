@@ -32,14 +32,15 @@ func NewCancelOrderLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Cance
 }
 
 func (l *CancelOrderLogic) CancelOrder(in *trade_svr.CancelOrderRequest) (*trade_svr.CancelOrderResponse, error) {
-	wallet, err := walletFromContext(l.ctx)
+	wallet, err := WalletFromContext(l.ctx)
 	if err != nil {
 		return nil, err
 	}
 	if in.OrderId == "" {
 		return nil, status.Error(codes.InvalidArgument, "order_id is required")
 	}
-	// todo: 签名校验（wallet 应由 signature 恢复并比对）
+	// 签名校验由 gRPC 验签拦截器完成（internal/server/sigverify.go），
+	// 走到这里说明恢复地址与 metadata wallet 一致
 	orderKey := fmt.Sprintf(consts.RedisKeyOrder, wallet, in.OrderId)
 	record, err := l.svcCtx.Rdb.HgetallCtx(l.ctx, orderKey)
 	if err != nil {
@@ -61,6 +62,9 @@ func (l *CancelOrderLogic) CancelOrder(in *trade_svr.CancelOrderRequest) (*trade
 		fmt.Sprintf(consts.RedisKeyOrderFreeze, wallet, in.OrderId),
 		fmt.Sprintf(consts.RedisKeyBalance, wallet, freezeToken),
 		consts.RedisKeyOutboxCancelPending,
+		fmt.Sprintf(consts.RedisKeyUserPending, wallet),
+		consts.RedisKeyGlobalPending,
+		fmt.Sprintf(consts.RedisKeyUserOpenOrders, wallet),
 		in.OrderId, wallet)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "cancel order: %v", err)

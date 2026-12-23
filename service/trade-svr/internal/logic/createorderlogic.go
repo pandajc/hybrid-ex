@@ -50,7 +50,7 @@ func NewCreateOrderLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Creat
 }
 
 func (l *CreateOrderLogic) CreateOrder(in *trade_svr.CreateOrderRequest) (*trade_svr.CreateOrderResponse, error) {
-	wallet, err := walletFromContext(l.ctx)
+	wallet, err := WalletFromContext(l.ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +104,8 @@ func (l *CreateOrderLogic) CreateOrder(in *trade_svr.CreateOrderRequest) (*trade
 		}
 	}
 
-	// todo: 签名校验（wallet 应由 signature 恢复并比对）、expire_at 过期检查
+	// 签名/过期校验由 gRPC 验签拦截器完成（internal/server/sigverify.go），
+	// 走到这里说明恢复地址与 wallet 一致且签名未过期
 	orderJSON, err := json.Marshal(Order{
 		OrderID:      in.OrderId,
 		Wallet:       wallet,
@@ -119,6 +120,19 @@ func (l *CreateOrderLogic) CreateOrder(in *trade_svr.CreateOrderRequest) (*trade
 	})
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "marshal order: %v", err)
+	}
+
+	// 限额配置解析（人读十进制串 → decimal；"0" = 不限制）。配置写错在请求时
+	// 报 Internal 暴露问题（go-zero logic 按请求构造，解析成本可忽略）
+	userPendingLimit, err := decimal.NewFromString(l.svcCtx.Config.Trade.UserPendingLimit)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "parse user pending limit %q: %v",
+			l.svcCtx.Config.Trade.UserPendingLimit, err)
+	}
+	globalPendingLimit, err := decimal.NewFromString(l.svcCtx.Config.Trade.GlobalPendingLimit)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "parse global pending limit %q: %v",
+			l.svcCtx.Config.Trade.GlobalPendingLimit, err)
 	}
 
 	// 调用 Redis Function create_order：防重放校验、冻结余额（先 settled 后 pending）、
@@ -141,14 +155,20 @@ func (l *CreateOrderLogic) CreateOrder(in *trade_svr.CreateOrderRequest) (*trade
 			OrderJSON:          string(orderJSON),
 			ShardID:            l.svcCtx.Config.Trade.ShardID,
 			NonceTTL:           l.svcCtx.Config.Trade.NonceTTL,
-			UserPendingLimit:   decimal.Zero, // Lua 侧限额 TODO，先不限制
-			GlobalPendingLimit: decimal.Zero,
-			MaxOpenOrders:      0,
+			UserPendingLimit:   userPendingLimit,
+			GlobalPendingLimit: globalPendingLimit,
+			MaxOpenOrders:      l.svcCtx.Config.Trade.MaxOpenOrders,
 		})
 	if err != nil {
 		// nonce 重复返回 {ok='duplicate'}，已是成功路径：幂等重试不重复冻结
 		if errors.Is(err, lua.ErrInsufficientBalance) {
 			return nil, status.Error(codes.FailedPrecondition, "insufficient balance")
+		}
+		// 限额三检查拒绝（挂单数/user pending/global pending）：客户端可感知的
+		// 业务拒绝，映射 FailedPrecondition，错误文案与 Lua 侧一致
+		var limitErr *lua.LimitExceededError
+		if errors.As(err, &limitErr) {
+			return nil, status.Error(codes.FailedPrecondition, limitErr.Error())
 		}
 		return nil, status.Errorf(codes.Internal, "create order: %v", err)
 	}
@@ -178,8 +198,9 @@ func (l *CreateOrderLogic) CreateOrder(in *trade_svr.CreateOrderRequest) (*trade
 	}, nil
 }
 
-// walletFromContext 从 gRPC metadata 中获取钱包地址，对应 API 层从 context 中获取
-func walletFromContext(ctx context.Context) (string, error) {
+// WalletFromContext 从 gRPC metadata 中获取钱包地址（声明值，身份真伪由
+// internal/server 的签名验签拦截器确认），对应 API 层从 context 中获取
+func WalletFromContext(ctx context.Context) (string, error) {
 	md, ok := metadata.FromIncomingContext(ctx)
 	if !ok {
 		return "", status.Error(codes.Unauthenticated, "missing metadata")

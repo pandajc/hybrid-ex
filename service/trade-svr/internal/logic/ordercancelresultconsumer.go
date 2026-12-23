@@ -124,7 +124,11 @@ func (s *OrderCancelResultConsumer) handle(ctx context.Context, result *mq.Cance
 		return nil
 	}
 	balanceKey := fmt.Sprintf(consts.RedisKeyBalance, wallet, token)
-	finalizeResult, err := lua.FinalizeCancel(ctx, s.svcCtx.Rdb, balanceKey, freezeKey, orderKey)
+	finalizeResult, err := lua.FinalizeCancel(ctx, s.svcCtx.Rdb, balanceKey, freezeKey, orderKey,
+		fmt.Sprintf(consts.RedisKeyUserPending, wallet),
+		consts.RedisKeyGlobalPending,
+		fmt.Sprintf(consts.RedisKeyUserOpenOrders, wallet),
+		orderId)
 	if err != nil {
 		return fmt.Errorf("finalize cancel, orderId: %s: %w", orderId, err)
 	}

@@ -28,7 +28,7 @@ func NewRecentSettlementsLogic(ctx context.Context, svcCtx *svc.ServiceContext) 
 	}
 }
 
-// RecentSettlements 转发 trade-svr 最近链上结算查询（上链未实现，当前为 mock）
+// RecentSettlements 转发 trade-svr 最近链上结算查询（settle_batch_tab 关联 trade_tab 真实数据）
 func (l *RecentSettlementsLogic) RecentSettlements(req *types.RecentReq) (resp *types.RecentSettlementsResp, err error) {
 	rpcResp, err := l.svcCtx.TradeSvr.GetRecentSettlements(l.ctx, &trade_svr.RecentSettlementsReq{
 		Market: req.Market,
