@@ -18,16 +18,19 @@ type App struct {
 	config *config.Config
 	// scanner 已清算成交扫描组批（准备上链）
 	scanner *logic.SettlementScanner
-	// blockScanner 区块扫描：解析 Vault contract 充值/强制提现事件
+	// blockScanner 区块扫描：解析 Vault/Settle contract 事件
 	blockScanner *logic.BlockScanner
+	// withdrawSubmitter 常规提现链上提交器（withdraw_tab PENDING 单 → withdrawByAdmin）
+	withdrawSubmitter *logic.WithdrawSubmitter
 }
 
 func NewApp(config *config.Config, scanner *logic.SettlementScanner,
-	blockScanner *logic.BlockScanner) *App {
+	blockScanner *logic.BlockScanner, withdrawSubmitter *logic.WithdrawSubmitter) *App {
 	return &App{
-		config:       config,
-		scanner:      scanner,
-		blockScanner: blockScanner,
+		config:            config,
+		scanner:           scanner,
+		blockScanner:      blockScanner,
+		withdrawSubmitter: withdrawSubmitter,
 	}
 }
 
@@ -35,6 +38,7 @@ func NewApp(config *config.Config, scanner *logic.SettlementScanner,
 func (a *App) Run(ctx context.Context) error {
 	a.scanner.Start(ctx)
 	a.blockScanner.Start(ctx)
+	a.withdrawSubmitter.Start(ctx)
 
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)

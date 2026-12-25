@@ -34,6 +34,10 @@ type App struct {
 	cancelResultConsumer *logic.OrderCancelResultConsumer
 	// settleDoneConsumer 链上批量结算完成消费者（settle_done → 终态处理）
 	settleDoneConsumer *logic.SettleDoneConsumer
+	// withdrawDoneConsumer 常规提现链上确认消费者（withdraw_done → 实扣 + DONE 终态）
+	withdrawDoneConsumer *logic.WithdrawDoneConsumer
+	// withdrawFailedConsumer 常规提现失败解冻消费者（withdraw_failed → 自动解冻）
+	withdrawFailedConsumer *logic.WithdrawFailedConsumer
 	// reconciler 订单对账器（DB ↔ Redis 一致性周期扫描，差异打告警日志）
 	reconciler *logic.OrderReconciler
 	// sigInterceptor 下单/撤单用户签名验签拦截器（internal/server.NewSigVerifyInterceptor）
@@ -45,20 +49,24 @@ func NewApp(config *config.Config, server *server.TradeSvrServer, relay *logic.O
 	flowConsumer *logic.BalanceFlowConsumer, fwConsumer *logic.ForceWithdrawConsumer,
 	cancelResultConsumer *logic.OrderCancelResultConsumer,
 	settleDoneConsumer *logic.SettleDoneConsumer,
+	withdrawDoneConsumer *logic.WithdrawDoneConsumer,
+	withdrawFailedConsumer *logic.WithdrawFailedConsumer,
 	reconciler *logic.OrderReconciler,
 	sigInterceptor grpc.UnaryServerInterceptor) *App {
 	return &App{
-		config:               config,
-		server:               server,
-		relay:                relay,
-		tradeConsumer:        tradeConsumer,
-		compensator:          compensator,
-		flowConsumer:         flowConsumer,
-		fwConsumer:           fwConsumer,
-		cancelResultConsumer: cancelResultConsumer,
-		settleDoneConsumer:   settleDoneConsumer,
-		reconciler:           reconciler,
-		sigInterceptor:       sigInterceptor,
+		config:                 config,
+		server:                 server,
+		relay:                  relay,
+		tradeConsumer:          tradeConsumer,
+		compensator:            compensator,
+		flowConsumer:           flowConsumer,
+		fwConsumer:             fwConsumer,
+		cancelResultConsumer:   cancelResultConsumer,
+		settleDoneConsumer:     settleDoneConsumer,
+		withdrawDoneConsumer:   withdrawDoneConsumer,
+		withdrawFailedConsumer: withdrawFailedConsumer,
+		reconciler:             reconciler,
+		sigInterceptor:         sigInterceptor,
 	}
 }
 
@@ -78,6 +86,10 @@ func (a *App) Run(ctx context.Context) error {
 	a.cancelResultConsumer.Start(ctx)
 	// 链上结算消费：批量结算事件 → 结算余额/成交状态/订单状态/流水
 	a.settleDoneConsumer.Start(ctx)
+	// 常规提现确认消费：链上提现事件 → Redis 实扣 + 流水 + 提现单终态
+	a.withdrawDoneConsumer.Start(ctx)
+	// 常规提现失败消费：提交失败 → 自动解冻 + 解冻流水
+	a.withdrawFailedConsumer.Start(ctx)
 	// 订单对账：DB ↔ Redis 一致性周期扫描，差异持续超 grace 打告警日志
 	a.reconciler.Start(ctx)
 

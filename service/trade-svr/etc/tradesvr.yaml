@@ -27,6 +27,10 @@ Kafka:
   CancelResultGroup: cancel_result_consumer
   SettleDoneTopic: settle_done
   SettleDoneGroup: settle_done_consumer
+  WithdrawDoneTopic: withdraw_done
+  WithdrawDoneGroup: withdraw_done_consumer
+  WithdrawFailedTopic: withdraw_failed
+  WithdrawFailedGroup: withdraw_failed_consumer
 Clear:
   MakerFeeRate: "0.001"
   TakerFeeRate: "0.002"
@@ -55,8 +59,12 @@ Reconcile:
   ScanBatch: 500
   MaxAlertPerRound: 20
   OutboxDepthAlert: 500
+# market -> 订单 topic 分区映射（新市场上线在此登记，无需改代码）。
+# 必须与 match-svr 的 Markets[].Partition 一致，否则订单落在消费组不订阅的分区
+MarketPartitions:
+  TOKENA-TOKENB: 0
 # 用户下单/撤单 EIP-712 验签域（common/tradesig），Vault 地址随部署更新（contracts/script/Deploy.s.sol）
 Sig:
   ChainID: 31337
-  VaultAddr: "0xDc64a140Aa3E981100a9becA4E685f962f0cF6C9"
+  VaultAddr: "0x0B306BF915C4d645ff596e518fAf3F9669b97016"
 

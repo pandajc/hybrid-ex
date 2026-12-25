@@ -18,14 +18,17 @@ type TradeSvrServer struct {
 	svcCtx   *svc.ServiceContext
 	tradeDAO dao.TradeDAO
 	batchDAO dao.SettleBatchDAO
+	tokenDAO dao.TokenDAO
 	trade_svr.UnimplementedTradeSvrServer
 }
 
-func NewTradeSvrServer(svcCtx *svc.ServiceContext, tradeDAO dao.TradeDAO, batchDAO dao.SettleBatchDAO) *TradeSvrServer {
+func NewTradeSvrServer(svcCtx *svc.ServiceContext, tradeDAO dao.TradeDAO,
+	batchDAO dao.SettleBatchDAO, tokenDAO dao.TokenDAO) *TradeSvrServer {
 	return &TradeSvrServer{
 		svcCtx:   svcCtx,
 		tradeDAO: tradeDAO,
 		batchDAO: batchDAO,
+		tokenDAO: tokenDAO,
 	}
 }
 
@@ -37,6 +40,13 @@ func (s *TradeSvrServer) Ping(ctx context.Context, in *trade_svr.Request) (*trad
 func (s *TradeSvrServer) CancelOrder(ctx context.Context, in *trade_svr.CancelOrderRequest) (*trade_svr.CancelOrderResponse, error) {
 	l := logic.NewCancelOrderLogic(ctx, s.svcCtx)
 	return l.CancelOrder(in)
+}
+
+// Withdraw 常规提现（验签在 logic 内完成：需 token 地址映射与 Withdraw 域验签器，
+// 不走 sigverify 拦截器的 Order/CancelOrder 域）
+func (s *TradeSvrServer) Withdraw(ctx context.Context, in *trade_svr.WithdrawRequest) (*trade_svr.WithdrawResponse, error) {
+	l := logic.NewWithdrawLogic(ctx, s.svcCtx, s.tokenDAO)
+	return l.Withdraw(in)
 }
 
 func (s *TradeSvrServer) CreateOrder(ctx context.Context, in *trade_svr.CreateOrderRequest) (*trade_svr.CreateOrderResponse, error) {

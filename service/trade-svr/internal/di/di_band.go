@@ -25,57 +25,70 @@ func InitializeApp(ctx context.Context) (*app.App, error) {
 		var zero *app.App
 		return zero, err0
 	}
-	unaryServerInterceptor := kessoku.Provide(server.NewSigVerifyInterceptor).Fn()(serviceContext)
-	db := serviceContext.Db
-	tradeDAO := kessoku.Bind[dao.TradeDAO](kessoku.Provide(dao.NewTradeDAO)).Fn()(db)
-	settleBatchDAO := kessoku.Bind[dao.SettleBatchDAO](kessoku.Provide(dao.NewSettleBatchDAO)).Fn()(db)
-	orderDAO := kessoku.Bind[dao.OrderDAO](kessoku.Provide(dao.NewOrderDAO)).Fn()(db)
-	clearOpDAO := kessoku.Bind[dao.ClearOpDAO](kessoku.Provide(dao.NewClearOpDAO)).Fn()(db)
-	balanceFlowDAO := kessoku.Bind[dao.BalanceFlowDAO](kessoku.Provide(dao.NewBalanceFlowDAO)).Fn()(db)
-	tradeSvrServer := kessoku.Provide(server.NewTradeSvrServer).Fn()(serviceContext, tradeDAO, settleBatchDAO)
 	var err1 error
-	outboxRelay, err1 := kessoku.Provide(logic.NewOutboxRelay).Fn()(serviceContext, orderDAO)
+	withdrawDoneConsumer, err1 := kessoku.Provide(logic.NewWithdrawDoneConsumer).Fn()(ctx, serviceContext)
 	if err1 != nil {
 		var zero *app.App
 		return zero, err1
 	}
 	var err2 error
-	forceWithdrawConsumer, err2 := kessoku.Provide(logic.NewForceWithdrawConsumer).Fn()(ctx, serviceContext, orderDAO)
+	withdrawFailedConsumer, err2 := kessoku.Provide(logic.NewWithdrawFailedConsumer).Fn()(ctx, serviceContext)
 	if err2 != nil {
 		var zero *app.App
 		return zero, err2
 	}
+	unaryServerInterceptor := kessoku.Provide(server.NewSigVerifyInterceptor).Fn()(serviceContext)
+	db := serviceContext.Db
+	tradeDAO := kessoku.Bind[dao.TradeDAO](kessoku.Provide(dao.NewTradeDAO)).Fn()(db)
+	settleBatchDAO := kessoku.Bind[dao.SettleBatchDAO](kessoku.Provide(dao.NewSettleBatchDAO)).Fn()(db)
+	tokenDAO := kessoku.Bind[dao.TokenDAO](kessoku.Provide(dao.NewTokenDAO)).Fn()(db)
+	orderDAO := kessoku.Bind[dao.OrderDAO](kessoku.Provide(dao.NewOrderDAO)).Fn()(db)
+	clearOpDAO := kessoku.Bind[dao.ClearOpDAO](kessoku.Provide(dao.NewClearOpDAO)).Fn()(db)
+	balanceFlowDAO := kessoku.Bind[dao.BalanceFlowDAO](kessoku.Provide(dao.NewBalanceFlowDAO)).Fn()(db)
+	tradeSvrServer := kessoku.Provide(server.NewTradeSvrServer).Fn()(serviceContext, tradeDAO, settleBatchDAO, tokenDAO)
 	var err3 error
-	orderCancelResultConsumer, err3 := kessoku.Provide(logic.NewOrderCancelResultConsumer).Fn()(ctx, serviceContext, orderDAO)
+	outboxRelay, err3 := kessoku.Provide(logic.NewOutboxRelay).Fn()(serviceContext, orderDAO)
 	if err3 != nil {
 		var zero *app.App
 		return zero, err3
 	}
 	var err4 error
-	settleDoneConsumer, err4 := kessoku.Provide(logic.NewSettleDoneConsumer).Fn()(ctx, serviceContext, tradeDAO, settleBatchDAO, orderDAO)
+	forceWithdrawConsumer, err4 := kessoku.Provide(logic.NewForceWithdrawConsumer).Fn()(ctx, serviceContext, orderDAO)
 	if err4 != nil {
 		var zero *app.App
 		return zero, err4
 	}
-	orderReconciler := kessoku.Provide(logic.NewOrderReconciler).Fn()(ctx, serviceContext, orderDAO)
 	var err5 error
-	tradeConsumer, err5 := kessoku.Provide(logic.NewTradeConsumer).Fn()(ctx, serviceContext, tradeDAO, clearOpDAO, orderDAO)
+	orderCancelResultConsumer, err5 := kessoku.Provide(logic.NewOrderCancelResultConsumer).Fn()(ctx, serviceContext, orderDAO)
 	if err5 != nil {
 		var zero *app.App
 		return zero, err5
 	}
 	var err6 error
-	clearCompensator, err6 := kessoku.Provide(logic.NewClearCompensator).Fn()(ctx, serviceContext, tradeDAO, clearOpDAO, orderDAO)
+	settleDoneConsumer, err6 := kessoku.Provide(logic.NewSettleDoneConsumer).Fn()(ctx, serviceContext, tradeDAO, settleBatchDAO, orderDAO)
 	if err6 != nil {
 		var zero *app.App
 		return zero, err6
 	}
+	orderReconciler := kessoku.Provide(logic.NewOrderReconciler).Fn()(ctx, serviceContext, orderDAO)
 	var err7 error
-	balanceFlowConsumer, err7 := kessoku.Provide(logic.NewBalanceFlowConsumer).Fn()(ctx, serviceContext, balanceFlowDAO)
+	tradeConsumer, err7 := kessoku.Provide(logic.NewTradeConsumer).Fn()(ctx, serviceContext, tradeDAO, clearOpDAO, orderDAO)
 	if err7 != nil {
 		var zero *app.App
 		return zero, err7
 	}
-	app0 := kessoku.Provide(app.NewApp).Fn()(config0, tradeSvrServer, outboxRelay, tradeConsumer, clearCompensator, balanceFlowConsumer, forceWithdrawConsumer, orderCancelResultConsumer, settleDoneConsumer, orderReconciler, unaryServerInterceptor)
+	var err8 error
+	clearCompensator, err8 := kessoku.Provide(logic.NewClearCompensator).Fn()(ctx, serviceContext, tradeDAO, clearOpDAO, orderDAO)
+	if err8 != nil {
+		var zero *app.App
+		return zero, err8
+	}
+	var err9 error
+	balanceFlowConsumer, err9 := kessoku.Provide(logic.NewBalanceFlowConsumer).Fn()(ctx, serviceContext, balanceFlowDAO)
+	if err9 != nil {
+		var zero *app.App
+		return zero, err9
+	}
+	app0 := kessoku.Provide(app.NewApp).Fn()(config0, tradeSvrServer, outboxRelay, tradeConsumer, clearCompensator, balanceFlowConsumer, forceWithdrawConsumer, orderCancelResultConsumer, settleDoneConsumer, withdrawDoneConsumer, withdrawFailedConsumer, orderReconciler, unaryServerInterceptor)
 	return app0, nil
 }

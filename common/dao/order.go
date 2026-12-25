@@ -98,15 +98,8 @@ func (d *orderDAO) updateRemainOnly(ctx context.Context, orderId string, remainA
 		return err
 	}
 	if info.RowsAffected == 0 {
-		return gorm.ErrRecordNotFound
-	}
-	return nil
-	if err != nil {
-		return err
-	}
-	// 更新 0 行说明订单还不存在（relay 落库与成交消费的竞态或数据异常），
-	// 返回 NotFound 让调用方按可重试错误处理
-	if info.RowsAffected == 0 {
+		// 更新 0 行说明订单还不存在（relay 落库与成交消费的竞态或数据异常），
+		// 返回 NotFound 让调用方按可重试错误处理
 		return gorm.ErrRecordNotFound
 	}
 	return nil

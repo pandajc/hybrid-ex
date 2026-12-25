@@ -382,6 +382,143 @@ func (x *CancelOrderResponse) GetStatus() string {
 	return ""
 }
 
+// Withdraw 常规提现请求
+// wallet 不在消息中传递,从 gRPC metadata(context)中获取
+type WithdrawRequest struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Token  string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`   // 必填：token 符号（如 TOKENA/NATIVE），仅支持已结算余额
+	Amount string                 `protobuf:"bytes,2,opt,name=amount,proto3" json:"amount,omitempty"` // 必填：人读十进制串
+	// 必填：提现单号，32 字节 hex（0x 前缀可选，服务端归一为无前缀小写），
+	// DB/签名 message/链上事件三处同形态，事件↔提现单精确关联
+	WithdrawId string `protobuf:"bytes,3,opt,name=withdraw_id,json=withdrawId,proto3" json:"withdraw_id,omitempty"`
+	// 签名过期时间（unix 秒），0 = 永不过期；入签字段，链上强制校验
+	ExpireAt int64 `protobuf:"varint,4,opt,name=expire_at,json=expireAt,proto3" json:"expire_at,omitempty"`
+	// 必填：Withdraw(user, token, amount, withdrawId, expireAt) 的 EIP-712 签名
+	// （common/contracts/vault，域 EIP712("Vault","1.0")，token 为链上地址、amount
+	// 为链上最小单位），trade-svr 链下验签后原样透传链上验签
+	Signature     string `protobuf:"bytes,5,opt,name=signature,proto3" json:"signature,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WithdrawRequest) Reset() {
+	*x = WithdrawRequest{}
+	mi := &file_trade_svr_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WithdrawRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WithdrawRequest) ProtoMessage() {}
+
+func (x *WithdrawRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_trade_svr_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WithdrawRequest.ProtoReflect.Descriptor instead.
+func (*WithdrawRequest) Descriptor() ([]byte, []int) {
+	return file_trade_svr_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *WithdrawRequest) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+func (x *WithdrawRequest) GetAmount() string {
+	if x != nil {
+		return x.Amount
+	}
+	return ""
+}
+
+func (x *WithdrawRequest) GetWithdrawId() string {
+	if x != nil {
+		return x.WithdrawId
+	}
+	return ""
+}
+
+func (x *WithdrawRequest) GetExpireAt() int64 {
+	if x != nil {
+		return x.ExpireAt
+	}
+	return 0
+}
+
+func (x *WithdrawRequest) GetSignature() string {
+	if x != nil {
+		return x.Signature
+	}
+	return ""
+}
+
+type WithdrawResponse struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	WithdrawId string                 `protobuf:"bytes,1,opt,name=withdraw_id,json=withdrawId,proto3" json:"withdraw_id,omitempty"`
+	// PENDING 已冻结待上链提交 / DUPLICATE 重复请求（幂等返回当前状态）
+	Status        string `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WithdrawResponse) Reset() {
+	*x = WithdrawResponse{}
+	mi := &file_trade_svr_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WithdrawResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WithdrawResponse) ProtoMessage() {}
+
+func (x *WithdrawResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_trade_svr_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WithdrawResponse.ProtoReflect.Descriptor instead.
+func (*WithdrawResponse) Descriptor() ([]byte, []int) {
+	return file_trade_svr_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *WithdrawResponse) GetWithdrawId() string {
+	if x != nil {
+		return x.WithdrawId
+	}
+	return ""
+}
+
+func (x *WithdrawResponse) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
 type RecentTradesReq struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Market        string                 `protobuf:"bytes,1,opt,name=market,proto3" json:"market,omitempty"`
@@ -392,7 +529,7 @@ type RecentTradesReq struct {
 
 func (x *RecentTradesReq) Reset() {
 	*x = RecentTradesReq{}
-	mi := &file_trade_svr_proto_msgTypes[6]
+	mi := &file_trade_svr_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -404,7 +541,7 @@ func (x *RecentTradesReq) String() string {
 func (*RecentTradesReq) ProtoMessage() {}
 
 func (x *RecentTradesReq) ProtoReflect() protoreflect.Message {
-	mi := &file_trade_svr_proto_msgTypes[6]
+	mi := &file_trade_svr_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -417,7 +554,7 @@ func (x *RecentTradesReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecentTradesReq.ProtoReflect.Descriptor instead.
 func (*RecentTradesReq) Descriptor() ([]byte, []int) {
-	return file_trade_svr_proto_rawDescGZIP(), []int{6}
+	return file_trade_svr_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *RecentTradesReq) GetMarket() string {
@@ -448,7 +585,7 @@ type RecentTrade struct {
 
 func (x *RecentTrade) Reset() {
 	*x = RecentTrade{}
-	mi := &file_trade_svr_proto_msgTypes[7]
+	mi := &file_trade_svr_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -460,7 +597,7 @@ func (x *RecentTrade) String() string {
 func (*RecentTrade) ProtoMessage() {}
 
 func (x *RecentTrade) ProtoReflect() protoreflect.Message {
-	mi := &file_trade_svr_proto_msgTypes[7]
+	mi := &file_trade_svr_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -473,7 +610,7 @@ func (x *RecentTrade) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecentTrade.ProtoReflect.Descriptor instead.
 func (*RecentTrade) Descriptor() ([]byte, []int) {
-	return file_trade_svr_proto_rawDescGZIP(), []int{7}
+	return file_trade_svr_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *RecentTrade) GetTradeId() int64 {
@@ -527,7 +664,7 @@ type RecentTradesResp struct {
 
 func (x *RecentTradesResp) Reset() {
 	*x = RecentTradesResp{}
-	mi := &file_trade_svr_proto_msgTypes[8]
+	mi := &file_trade_svr_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -539,7 +676,7 @@ func (x *RecentTradesResp) String() string {
 func (*RecentTradesResp) ProtoMessage() {}
 
 func (x *RecentTradesResp) ProtoReflect() protoreflect.Message {
-	mi := &file_trade_svr_proto_msgTypes[8]
+	mi := &file_trade_svr_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -552,7 +689,7 @@ func (x *RecentTradesResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecentTradesResp.ProtoReflect.Descriptor instead.
 func (*RecentTradesResp) Descriptor() ([]byte, []int) {
-	return file_trade_svr_proto_rawDescGZIP(), []int{8}
+	return file_trade_svr_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *RecentTradesResp) GetTrades() []*RecentTrade {
@@ -572,7 +709,7 @@ type RecentSettlementsReq struct {
 
 func (x *RecentSettlementsReq) Reset() {
 	*x = RecentSettlementsReq{}
-	mi := &file_trade_svr_proto_msgTypes[9]
+	mi := &file_trade_svr_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -584,7 +721,7 @@ func (x *RecentSettlementsReq) String() string {
 func (*RecentSettlementsReq) ProtoMessage() {}
 
 func (x *RecentSettlementsReq) ProtoReflect() protoreflect.Message {
-	mi := &file_trade_svr_proto_msgTypes[9]
+	mi := &file_trade_svr_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -597,7 +734,7 @@ func (x *RecentSettlementsReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecentSettlementsReq.ProtoReflect.Descriptor instead.
 func (*RecentSettlementsReq) Descriptor() ([]byte, []int) {
-	return file_trade_svr_proto_rawDescGZIP(), []int{9}
+	return file_trade_svr_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *RecentSettlementsReq) GetMarket() string {
@@ -625,7 +762,7 @@ type RecentSettlement struct {
 
 func (x *RecentSettlement) Reset() {
 	*x = RecentSettlement{}
-	mi := &file_trade_svr_proto_msgTypes[10]
+	mi := &file_trade_svr_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -637,7 +774,7 @@ func (x *RecentSettlement) String() string {
 func (*RecentSettlement) ProtoMessage() {}
 
 func (x *RecentSettlement) ProtoReflect() protoreflect.Message {
-	mi := &file_trade_svr_proto_msgTypes[10]
+	mi := &file_trade_svr_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -650,7 +787,7 @@ func (x *RecentSettlement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecentSettlement.ProtoReflect.Descriptor instead.
 func (*RecentSettlement) Descriptor() ([]byte, []int) {
-	return file_trade_svr_proto_rawDescGZIP(), []int{10}
+	return file_trade_svr_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *RecentSettlement) GetTradeId() int64 {
@@ -683,7 +820,7 @@ type RecentSettlementsResp struct {
 
 func (x *RecentSettlementsResp) Reset() {
 	*x = RecentSettlementsResp{}
-	mi := &file_trade_svr_proto_msgTypes[11]
+	mi := &file_trade_svr_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -695,7 +832,7 @@ func (x *RecentSettlementsResp) String() string {
 func (*RecentSettlementsResp) ProtoMessage() {}
 
 func (x *RecentSettlementsResp) ProtoReflect() protoreflect.Message {
-	mi := &file_trade_svr_proto_msgTypes[11]
+	mi := &file_trade_svr_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -708,7 +845,7 @@ func (x *RecentSettlementsResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecentSettlementsResp.ProtoReflect.Descriptor instead.
 func (*RecentSettlementsResp) Descriptor() ([]byte, []int) {
-	return file_trade_svr_proto_rawDescGZIP(), []int{11}
+	return file_trade_svr_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *RecentSettlementsResp) GetSettlements() []*RecentSettlement {
@@ -745,6 +882,17 @@ const file_trade_svr_proto_rawDesc = "" +
 	"\tsignature\x18\x02 \x01(\tR\tsignature\"H\n" +
 	"\x13CancelOrderResponse\x12\x19\n" +
 	"\border_id\x18\x01 \x01(\tR\aorderId\x12\x16\n" +
+	"\x06status\x18\x02 \x01(\tR\x06status\"\x9b\x01\n" +
+	"\x0fWithdrawRequest\x12\x14\n" +
+	"\x05token\x18\x01 \x01(\tR\x05token\x12\x16\n" +
+	"\x06amount\x18\x02 \x01(\tR\x06amount\x12\x1f\n" +
+	"\vwithdraw_id\x18\x03 \x01(\tR\n" +
+	"withdrawId\x12\x1b\n" +
+	"\texpire_at\x18\x04 \x01(\x03R\bexpireAt\x12\x1c\n" +
+	"\tsignature\x18\x05 \x01(\tR\tsignature\"K\n" +
+	"\x10WithdrawResponse\x12\x1f\n" +
+	"\vwithdraw_id\x18\x01 \x01(\tR\n" +
+	"withdrawId\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\tR\x06status\"?\n" +
 	"\x0fRecentTradesReq\x12\x16\n" +
 	"\x06market\x18\x01 \x01(\tR\x06market\x12\x14\n" +
@@ -767,11 +915,12 @@ const file_trade_svr_proto_rawDesc = "" +
 	"\x0fsettled_time_ms\x18\x02 \x01(\x03R\rsettledTimeMs\x12\x17\n" +
 	"\atx_hash\x18\x03 \x01(\tR\x06txHash\"V\n" +
 	"\x15RecentSettlementsResp\x12=\n" +
-	"\vsettlements\x18\x01 \x03(\v2\x1b.trade_svr.RecentSettlementR\vsettlements2\xff\x02\n" +
+	"\vsettlements\x18\x01 \x03(\v2\x1b.trade_svr.RecentSettlementR\vsettlements2\xc4\x03\n" +
 	"\tTrade_svr\x12/\n" +
 	"\x04Ping\x12\x12.trade_svr.Request\x1a\x13.trade_svr.Response\x12L\n" +
 	"\vCreateOrder\x12\x1d.trade_svr.CreateOrderRequest\x1a\x1e.trade_svr.CreateOrderResponse\x12L\n" +
-	"\vCancelOrder\x12\x1d.trade_svr.CancelOrderRequest\x1a\x1e.trade_svr.CancelOrderResponse\x12J\n" +
+	"\vCancelOrder\x12\x1d.trade_svr.CancelOrderRequest\x1a\x1e.trade_svr.CancelOrderResponse\x12C\n" +
+	"\bWithdraw\x12\x1a.trade_svr.WithdrawRequest\x1a\x1b.trade_svr.WithdrawResponse\x12J\n" +
 	"\x0fGetRecentTrades\x12\x1a.trade_svr.RecentTradesReq\x1a\x1b.trade_svr.RecentTradesResp\x12Y\n" +
 	"\x14GetRecentSettlements\x12\x1f.trade_svr.RecentSettlementsReq\x1a .trade_svr.RecentSettlementsRespB\rZ\v./trade_svrb\x06proto3"
 
@@ -787,7 +936,7 @@ func file_trade_svr_proto_rawDescGZIP() []byte {
 	return file_trade_svr_proto_rawDescData
 }
 
-var file_trade_svr_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_trade_svr_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_trade_svr_proto_goTypes = []any{
 	(*Request)(nil),               // 0: trade_svr.Request
 	(*Response)(nil),              // 1: trade_svr.Response
@@ -795,28 +944,32 @@ var file_trade_svr_proto_goTypes = []any{
 	(*CreateOrderResponse)(nil),   // 3: trade_svr.CreateOrderResponse
 	(*CancelOrderRequest)(nil),    // 4: trade_svr.CancelOrderRequest
 	(*CancelOrderResponse)(nil),   // 5: trade_svr.CancelOrderResponse
-	(*RecentTradesReq)(nil),       // 6: trade_svr.RecentTradesReq
-	(*RecentTrade)(nil),           // 7: trade_svr.RecentTrade
-	(*RecentTradesResp)(nil),      // 8: trade_svr.RecentTradesResp
-	(*RecentSettlementsReq)(nil),  // 9: trade_svr.RecentSettlementsReq
-	(*RecentSettlement)(nil),      // 10: trade_svr.RecentSettlement
-	(*RecentSettlementsResp)(nil), // 11: trade_svr.RecentSettlementsResp
+	(*WithdrawRequest)(nil),       // 6: trade_svr.WithdrawRequest
+	(*WithdrawResponse)(nil),      // 7: trade_svr.WithdrawResponse
+	(*RecentTradesReq)(nil),       // 8: trade_svr.RecentTradesReq
+	(*RecentTrade)(nil),           // 9: trade_svr.RecentTrade
+	(*RecentTradesResp)(nil),      // 10: trade_svr.RecentTradesResp
+	(*RecentSettlementsReq)(nil),  // 11: trade_svr.RecentSettlementsReq
+	(*RecentSettlement)(nil),      // 12: trade_svr.RecentSettlement
+	(*RecentSettlementsResp)(nil), // 13: trade_svr.RecentSettlementsResp
 }
 var file_trade_svr_proto_depIdxs = []int32{
-	7,  // 0: trade_svr.RecentTradesResp.trades:type_name -> trade_svr.RecentTrade
-	10, // 1: trade_svr.RecentSettlementsResp.settlements:type_name -> trade_svr.RecentSettlement
+	9,  // 0: trade_svr.RecentTradesResp.trades:type_name -> trade_svr.RecentTrade
+	12, // 1: trade_svr.RecentSettlementsResp.settlements:type_name -> trade_svr.RecentSettlement
 	0,  // 2: trade_svr.Trade_svr.Ping:input_type -> trade_svr.Request
 	2,  // 3: trade_svr.Trade_svr.CreateOrder:input_type -> trade_svr.CreateOrderRequest
 	4,  // 4: trade_svr.Trade_svr.CancelOrder:input_type -> trade_svr.CancelOrderRequest
-	6,  // 5: trade_svr.Trade_svr.GetRecentTrades:input_type -> trade_svr.RecentTradesReq
-	9,  // 6: trade_svr.Trade_svr.GetRecentSettlements:input_type -> trade_svr.RecentSettlementsReq
-	1,  // 7: trade_svr.Trade_svr.Ping:output_type -> trade_svr.Response
-	3,  // 8: trade_svr.Trade_svr.CreateOrder:output_type -> trade_svr.CreateOrderResponse
-	5,  // 9: trade_svr.Trade_svr.CancelOrder:output_type -> trade_svr.CancelOrderResponse
-	8,  // 10: trade_svr.Trade_svr.GetRecentTrades:output_type -> trade_svr.RecentTradesResp
-	11, // 11: trade_svr.Trade_svr.GetRecentSettlements:output_type -> trade_svr.RecentSettlementsResp
-	7,  // [7:12] is the sub-list for method output_type
-	2,  // [2:7] is the sub-list for method input_type
+	6,  // 5: trade_svr.Trade_svr.Withdraw:input_type -> trade_svr.WithdrawRequest
+	8,  // 6: trade_svr.Trade_svr.GetRecentTrades:input_type -> trade_svr.RecentTradesReq
+	11, // 7: trade_svr.Trade_svr.GetRecentSettlements:input_type -> trade_svr.RecentSettlementsReq
+	1,  // 8: trade_svr.Trade_svr.Ping:output_type -> trade_svr.Response
+	3,  // 9: trade_svr.Trade_svr.CreateOrder:output_type -> trade_svr.CreateOrderResponse
+	5,  // 10: trade_svr.Trade_svr.CancelOrder:output_type -> trade_svr.CancelOrderResponse
+	7,  // 11: trade_svr.Trade_svr.Withdraw:output_type -> trade_svr.WithdrawResponse
+	10, // 12: trade_svr.Trade_svr.GetRecentTrades:output_type -> trade_svr.RecentTradesResp
+	13, // 13: trade_svr.Trade_svr.GetRecentSettlements:output_type -> trade_svr.RecentSettlementsResp
+	8,  // [8:14] is the sub-list for method output_type
+	2,  // [2:8] is the sub-list for method input_type
 	2,  // [2:2] is the sub-list for extension type_name
 	2,  // [2:2] is the sub-list for extension extendee
 	0,  // [0:2] is the sub-list for field type_name
@@ -833,7 +986,7 @@ func file_trade_svr_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_trade_svr_proto_rawDesc), len(file_trade_svr_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   12,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -68,6 +68,10 @@ type TradeDAO interface {
 	// FindUnclearTrades 查询清算中的行（clear_status=清算中 且 updated_at 早于 staleBefore），
 	// 按更新时间升序，供补偿扫描捞出续作；limit 限制批量大小
 	FindUnclearTrades(ctx context.Context, staleBefore time.Time, limit int) ([]*Trade, error)
+	// MarkSettleFailed 成交置「结算失败待人工」：仅 settle_status=0 时流转（幂等），
+	// 回填 revert 原因到 last_error；结算扫描不再扫到，人工修复后将状态重置为 0
+	// 由扫描续作
+	MarkSettleFailed(ctx context.Context, tradeId int64, cause error) error
 	// FindClearedTrades 查询清算完成且未上链结算（clear_status=清算完成 且
 	// settle_status=未结算）的成交，按 trade_id 升序，limit 限制单批数量；
 	// 供 chain-svr 提取待上链结算数据（走 idx_trade_tab_settle_pending 部分索引）
@@ -223,4 +227,20 @@ func (d *tradeDAO) FindClearedTrades(ctx context.Context, limit int) ([]*Trade, 
 		Order(t.TradeID).
 		Limit(limit).
 		Find()
+}
+
+// MarkSettleFailed 成交置「结算失败待人工」：仅 settle_status=0 时流转（幂等），
+// 回填 revert 原因到 last_error；与 MarkClearFailed 同构（状态机：0 -> 2，
+// 人工修复后将状态重置回 0 由扫描续作）
+func (d *tradeDAO) MarkSettleFailed(ctx context.Context, tradeId int64, cause error) error {
+	_, err := d.q.TradeTab.WithContext(ctx).
+		Where(
+			d.q.TradeTab.TradeID.Eq(tradeId),
+			d.q.TradeTab.SettleStatus.Eq(int16(consts.TradeSettleStatusPending)),
+		).
+		UpdateSimple(
+			d.q.TradeTab.SettleStatus.Value(int16(consts.TradeSettleStatusFailed)),
+			d.q.TradeTab.LastError.Value(cause.Error()),
+		)
+	return err
 }

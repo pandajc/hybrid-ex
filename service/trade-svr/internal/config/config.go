@@ -21,6 +21,10 @@ type Config struct {
 	Sig SigConfig
 	// Reconcile 订单对账配置（DB ↔ Redis 一致性扫描）
 	Reconcile ReconcileConfig
+	// MarketPartitions market -> 订单 topic 分区映射。新市场上线在此登记分区号
+	// （默认 0），无需改代码；必须与 match-svr 的 Markets[].Partition 一致，
+	// 否则 outbox 投递的分区撮合侧不消费。启动时经 mq.InitMarketPartitions 注入
+	MarketPartitions map[string]int `json:",optional"`
 }
 
 // ReconcileConfig 订单对账配置：比对 order_tab 与 Redis 订单记录/冻结记录的
@@ -117,6 +121,14 @@ type KafkaConsumerConfig struct {
 	SettleDoneTopic string `json:",default=settle_done"`
 	// SettleDoneGroup 结算完成消费组
 	SettleDoneGroup string `json:",default=settle_done_consumer"`
+	// WithdrawDoneTopic 常规提现链上确认主题（chain-svr 扫描 WithdrawByAdminEvent 产生）
+	WithdrawDoneTopic string `json:",default=withdraw_done"`
+	// WithdrawDoneGroup 常规提现确认消费组
+	WithdrawDoneGroup string `json:",default=withdraw_done_consumer"`
+	// WithdrawFailedTopic 常规提现提交失败主题（chain-svr 提交器 revert 后产生）
+	WithdrawFailedTopic string `json:",default=withdraw_failed"`
+	// WithdrawFailedGroup 常规提现失败解冻消费组
+	WithdrawFailedGroup string `json:",default=withdraw_failed_consumer"`
 }
 
 // ClearConfig 清算配置

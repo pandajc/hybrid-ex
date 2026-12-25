@@ -13,7 +13,10 @@ Kafka:
     - 127.0.0.1:9092
   TradeTopic: match_trade
 Markets:
+  # Partition 新市场上线在此登记分区号，无需改代码；必须与 trade-svr 的
+  # MarketPartitions 配置一致（同一映射决定 outbox 投递与撮合消费两侧路由）
   - Market: TOKENA-TOKENB
+    Partition: 0
 
 # 定时快照间隔（秒），深度可视化按此频率刷新
 SnapshotIntervalSecs: 2

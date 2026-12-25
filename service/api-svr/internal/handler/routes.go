@@ -30,6 +30,16 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 				Handler: MarketsHandler(serverCtx),
 			},
 			{
+				Method:  http.MethodPost,
+				Path:    "/api/order",
+				Handler: CreateOrderHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPost,
+				Path:    "/api/order/cancel",
+				Handler: CancelOrderHandler(serverCtx),
+			},
+			{
 				Method:  http.MethodGet,
 				Path:    "/api/settlements",
 				Handler: RecentSettlementsHandler(serverCtx),
@@ -38,6 +48,11 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 				Method:  http.MethodGet,
 				Path:    "/api/trades",
 				Handler: RecentTradesHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPost,
+				Path:    "/api/withdraw",
+				Handler: WithdrawHandler(serverCtx),
 			},
 		},
 	)

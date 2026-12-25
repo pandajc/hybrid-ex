@@ -24,6 +24,7 @@ var (
 	TokenTab       *tokenTab
 	TradeClearTab  *tradeClearTab
 	TradeTab       *tradeTab
+	WithdrawTab    *withdrawTab
 )
 
 func SetDefault(db *gorm.DB, opts ...gen.DOOption) {
@@ -35,6 +36,7 @@ func SetDefault(db *gorm.DB, opts ...gen.DOOption) {
 	TokenTab = &Q.TokenTab
 	TradeClearTab = &Q.TradeClearTab
 	TradeTab = &Q.TradeTab
+	WithdrawTab = &Q.WithdrawTab
 }
 
 func Use(db *gorm.DB, opts ...gen.DOOption) *Query {
@@ -47,6 +49,7 @@ func Use(db *gorm.DB, opts ...gen.DOOption) *Query {
 		TokenTab:       newTokenTab(db, opts...),
 		TradeClearTab:  newTradeClearTab(db, opts...),
 		TradeTab:       newTradeTab(db, opts...),
+		WithdrawTab:    newWithdrawTab(db, opts...),
 	}
 }
 
@@ -60,6 +63,7 @@ type Query struct {
 	TokenTab       tokenTab
 	TradeClearTab  tradeClearTab
 	TradeTab       tradeTab
+	WithdrawTab    withdrawTab
 }
 
 func (q *Query) Available() bool { return q.db != nil }
@@ -76,6 +80,7 @@ func (q *Query) clone(db *gorm.DB) *Query {
 		TokenTab:       q.TokenTab.clone(db),
 		TradeClearTab:  q.TradeClearTab.clone(db),
 		TradeTab:       q.TradeTab.clone(db),
+		WithdrawTab:    q.WithdrawTab.clone(db),
 	}
 }
 
@@ -97,6 +102,7 @@ func (q *Query) ReplaceDB(db *gorm.DB) *Query {
 		TokenTab:       q.TokenTab.replaceDB(db),
 		TradeClearTab:  q.TradeClearTab.replaceDB(db),
 		TradeTab:       q.TradeTab.replaceDB(db),
+		WithdrawTab:    q.WithdrawTab.replaceDB(db),
 	}
 }
 
@@ -108,6 +114,7 @@ type queryCtx struct {
 	TokenTab       *tokenTabDo
 	TradeClearTab  *tradeClearTabDo
 	TradeTab       *tradeTabDo
+	WithdrawTab    *withdrawTabDo
 }
 
 func (q *Query) WithContext(ctx context.Context) *queryCtx {
@@ -119,6 +126,7 @@ func (q *Query) WithContext(ctx context.Context) *queryCtx {
 		TokenTab:       q.TokenTab.WithContext(ctx),
 		TradeClearTab:  q.TradeClearTab.WithContext(ctx),
 		TradeTab:       q.TradeTab.WithContext(ctx),
+		WithdrawTab:    q.WithdrawTab.WithContext(ctx),
 	}
 }
 

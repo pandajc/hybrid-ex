@@ -39,7 +39,9 @@ var _ = kessoku.Inject[*app.App](
 	kessoku.Bind[dao.BlockScanDAO](kessoku.Provide(dao.NewBlockScanDAO)),
 	kessoku.Bind[dao.TokenDAO](kessoku.Provide(dao.NewTokenDAO)),
 	kessoku.Bind[dao.SettleBatchDAO](kessoku.Provide(dao.NewSettleBatchDAO)),
+	kessoku.Bind[dao.WithdrawDAO](kessoku.Provide(dao.NewWithdrawDAO)),
 	kessoku.Provide(logic.NewSettlementScanner),
 	kessoku.Provide(logic.NewBlockScanner),
+	kessoku.Provide(logic.NewWithdrawSubmitter),
 	kessoku.Provide(app.NewApp),
 )

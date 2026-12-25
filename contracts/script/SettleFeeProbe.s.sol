@@ -20,10 +20,10 @@ contract SettleFeeProbe is Script {
     uint256 internal constant KEY_MAKER = 3;
     uint256 internal constant KEY_TAKER = 4;
 
-    address constant VAULT_ADDR = 0xDc64a140Aa3E981100a9becA4E685f962f0cF6C9;
-    address constant SETTLE_ADDR = 0x5FC8d32690cc91D4c39d9d3abcBD16989F875707;
-    address constant TOKENA_ADDR = 0x5FbDB2315678afecb367f032d93F642f64180aa3;
-    address constant TOKENB_ADDR = 0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512;
+    address constant VAULT_ADDR = 0x0B306BF915C4d645ff596e518fAf3F9669b97016;
+    address constant SETTLE_ADDR = 0x959922bE3CAee4b8Cd9a407cc3ac1C251C2007B1;
+    address constant TOKENA_ADDR = 0xB7f8BC63BbcaD18155201308C8f3540b07f84F5e;
+    address constant TOKENB_ADDR = 0xA51c1fc2f0D1a1b8494Ed1FE312d7C3a78Ed91C0;
 
     uint256 internal constant BASE_AMOUNT = 1 ether;    // buy：taker -> maker
     uint256 internal constant QUOTE_AMOUNT = 100 ether; // buy：maker -> taker

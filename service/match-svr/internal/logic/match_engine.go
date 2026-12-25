@@ -193,8 +193,10 @@ func (m *MatchEngine) canMatch(order *Order, oppositePrice decimal.Decimal) bool
 // CancelOrder 撤销订单：从订单簿删除并同步价格档位挂单量。
 // 订单不在簿时登记待取消（pendingCancels）：取消消息可能先于在途订单消息被处理
 // （跨 topic 无顺序保证），订单到达撮合时由 ConsumePendingCancel 拦截直接取消。
-// 已完全成交的订单也会被登记（RemoveOrder false），其取消请求不产生资金动作、
-// 状态由人工/后续机制清理。返回 true 表示订单簿中实际删除（需发送取消结果）。
+// 已完全成交的订单也会被登记（RemoveOrder false）：其取消请求不产生资金动作，
+// trade-svr 侧 cancel 对 FILLED 单幂等返回真实状态（无状态残留），登记由
+// TTL/容量上限自然清理（2026-12-25 复核确认，无需额外清理机制）。
+// 返回 true 表示订单簿中实际删除（需发送取消结果）。
 func (m *MatchEngine) CancelOrder(orderID string) bool {
 	if m.orderBook.RemoveOrder(orderID) {
 		return true

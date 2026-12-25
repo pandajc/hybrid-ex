@@ -81,6 +81,45 @@ type RecentReq {
 	Limit  int64  `form:"limit,optional"`
 }
 
+type WithdrawReq {
+	Token      string `json:"token"`
+	Amount     string `json:"amount"`
+	WithdrawId string `json:"withdraw_id"`
+	ExpireAt   int64  `json:"expire_at,optional"`
+	Signature  string `json:"signature"`
+}
+
+type WithdrawResp {
+	WithdrawId string `json:"withdraw_id"`
+	Status     string `json:"status"`
+}
+
+// CreateOrderReq 下单请求：字段与 trade-svr CreateOrder RPC 一致，签名按
+// common/tradesig Order 类型 EIP-712 签（域见 trade-svr Sig 配置），wallet 走
+// HTTP header；验签在 trade-svr gRPC 一元拦截器 fail-closed 执行
+type CreateOrderReq {
+	OrderId   string `json:"order_id"`
+	Market    string `json:"market"`
+	Side      string `json:"side"` // buy / sell
+	Type      string `json:"type"` // limit / market
+	Price     string `json:"price,optional"` // limit 单必填，市价单空串
+	Amount    string `json:"amount"`
+	Nonce     uint64 `json:"nonce"`
+	ExpireAt  int64  `json:"expire_at,optional"` // unix 秒，0 = 永不过期
+	Signature string `json:"signature"`
+}
+
+type OrderResp {
+	OrderId string `json:"order_id"`
+	Status  string `json:"status"`
+}
+
+// CancelOrderReq 撤单请求：签名按 common/tradesig CancelOrder 类型 EIP-712 签
+type CancelOrderReq {
+	OrderId   string `json:"order_id"`
+	Signature string `json:"signature"`
+}
+
 service apisvr {
 	@handler MarketsHandler
 	get /api/markets returns (MarketsResp)
@@ -93,6 +132,15 @@ service apisvr {
 
 	@handler RecentSettlementsHandler
 	get /api/settlements (RecentReq) returns (RecentSettlementsResp)
+
+	@handler WithdrawHandler
+	post /api/withdraw (WithdrawReq) returns (WithdrawResp)
+
+	@handler CreateOrderHandler
+	post /api/order (CreateOrderReq) returns (OrderResp)
+
+	@handler CancelOrderHandler
+	post /api/order/cancel (CancelOrderReq) returns (OrderResp)
 
 	@handler IndexHandler
 	get /

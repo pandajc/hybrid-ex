@@ -17,8 +17,12 @@ contract Settle is Ownable, EIP712 {
     mapping(bytes32 => bool) settledTrades;
 
     error NoAuthError();
-    error DuplicatedBatchError();
-    error DuplicatedTradeError();
+    // 带参错误供链下解析 revert data 定位：批次重复带 batchId、trade 重复带 tradeId
+    error DuplicatedBatchError(bytes32 batchId);
+    // 该 trade 已在前序批次链上结算
+    error DuplicatedTradeError(bytes32 tradeId);
+    // 同一批次内出现重复 tradeId（组批 bug，整批回滚告警）
+    error DuplicatedBatchTradeError(bytes32 tradeId);
 
     event BatchSettleEvent(
         bytes32 indexed batchId,
@@ -55,18 +59,18 @@ contract Settle is Ownable, EIP712 {
         require(count > 0, "no trades");
         bytes32 batchId = _batch.batchId;
         if (batchSettles[batchId]) {
-            revert DuplicatedBatchError();
+            revert DuplicatedBatchError(batchId);
         }
         Trade[] memory trades = _batch.trades;
         // 先校验全部 tradeId 未结算,避免部分执行后才回滚
         for (uint256 i = 0; i < count; i++) {
             if (settledTrades[trades[i].tradeId]) {
-                revert DuplicatedTradeError();
+                revert DuplicatedTradeError(trades[i].tradeId);
             }
             // 同一批内也不允许重复 tradeId
             for (uint256 j = 0; j < i; j++) {
                 if (trades[i].tradeId == trades[j].tradeId) {
-                    revert DuplicatedTradeError();
+                    revert DuplicatedBatchTradeError(trades[i].tradeId);
                 }
             }
         }

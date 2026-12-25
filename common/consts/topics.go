@@ -17,6 +17,13 @@ const (
 	// BatchSettleEvent 产生，trade-svr 消费后执行链下终态处理（结算余额/成交状态/
 	// 订单状态/流水）
 	TopicSettleDone = "settle_done"
+	// TopicWithdrawDone 常规提现链上确认主题：chain-svr 扫描 Vault contract 的
+	// WithdrawByAdminEvent（事件带 withdrawId）产生，trade-svr 消费后 Redis 实扣 +
+	// WITHDRAW 流水 + 提现单置 DONE 终态
+	TopicWithdrawDone = "withdraw_done"
+	// TopicWithdrawFailed 常规提现提交失败主题：chain-svr 提交器标记提现单 FAILED
+	// （交易 revert）后产生，trade-svr 消费后自动解冻 + WITHDRAW_UNFREEZE 流水
+	TopicWithdrawFailed = "withdraw_failed"
 )
 
 var MatchOrderTopics = []string{TopicOrderCancel, TopicOrderLimit, TopicOrderMarket}

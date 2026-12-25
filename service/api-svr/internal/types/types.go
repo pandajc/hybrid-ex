@@ -3,6 +3,23 @@
 
 package types
 
+type CancelOrderReq struct {
+	OrderId   string `json:"order_id"`
+	Signature string `json:"signature"`
+}
+
+type CreateOrderReq struct {
+	OrderId   string `json:"order_id"`
+	Market    string `json:"market"`
+	Side      string `json:"side"`           // buy / sell
+	Type      string `json:"type"`           // limit / market
+	Price     string `json:"price,optional"` // limit 单必填，市价单空串
+	Amount    string `json:"amount"`
+	Nonce     uint64 `json:"nonce"`
+	ExpireAt  int64  `json:"expire_at,optional"` // unix 秒，0 = 永不过期
+	Signature string `json:"signature"`
+}
+
 type DepthData struct {
 	Market      string       `json:"market"`
 	TimestampMs int64        `json:"timestamp_ms"`
@@ -36,6 +53,11 @@ type DepthResp struct {
 
 type MarketsResp struct {
 	Markets []string `json:"markets"`
+}
+
+type OrderResp struct {
+	OrderId string `json:"order_id"`
+	Status  string `json:"status"`
 }
 
 type RecentReq struct {
@@ -75,4 +97,17 @@ type TradeTick struct {
 	TakerOrder  string `json:"taker_order"`
 	MakerOrder  string `json:"maker_order"`
 	TimeMs      int64  `json:"time_ms"`
+}
+
+type WithdrawReq struct {
+	Token      string `json:"token"`
+	Amount     string `json:"amount"`
+	WithdrawId string `json:"withdraw_id"`
+	ExpireAt   int64  `json:"expire_at,optional"`
+	Signature  string `json:"signature"`
+}
+
+type WithdrawResp struct {
+	WithdrawId string `json:"withdraw_id"`
+	Status     string `json:"status"`
 }

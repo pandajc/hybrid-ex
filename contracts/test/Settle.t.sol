@@ -295,7 +295,7 @@ contract SettleTest is Test {
 
         vm.startPrank(operator);
         settle.batchSettle(_makeBatch(trades));
-        vm.expectRevert(Settle.DuplicatedBatchError.selector);
+        vm.expectRevert(abi.encodeWithSelector(Settle.DuplicatedBatchError.selector, BATCH_ID));
         settle.batchSettle(_makeBatch(trades));
         vm.stopPrank();
 
@@ -313,7 +313,7 @@ contract SettleTest is Test {
         trades[1] = t; // 同一批内重复 tradeId
 
         vm.prank(operator);
-        vm.expectRevert(Settle.DuplicatedTradeError.selector);
+        vm.expectRevert(abi.encodeWithSelector(Settle.DuplicatedBatchTradeError.selector, t.tradeId));
         settle.batchSettle(_makeBatch(trades));
 
         // 未产生任何划转
@@ -335,7 +335,7 @@ contract SettleTest is Test {
         Settle.SettlementBatch memory batch2 = _unsignedBatch(trades);
         batch2.batchId = bytes32(uint256(2));
         batch2 = _signedBatch(batch2, OPERATOR_KEY);
-        vm.expectRevert(Settle.DuplicatedTradeError.selector);
+        vm.expectRevert(abi.encodeWithSelector(Settle.DuplicatedTradeError.selector, trades[0].tradeId));
         settle.batchSettle(batch2);
         vm.stopPrank();
     }
@@ -353,7 +353,7 @@ contract SettleTest is Test {
         vm.startPrank(operator);
         // buy 的第一笔划转是 quote maker->taker,poor 无 quote 余额
         vm.expectRevert(
-            abi.encodeWithSelector(Vault.InsufficientBalance.selector, address(tokenB), QUOTE_AMOUNT, 0)
+            abi.encodeWithSelector(Vault.SettleInsufficientBalance.selector, TRADE_ID, poor)
         );
         settle.batchSettle(_makeBatch(trades));
 
@@ -377,7 +377,7 @@ contract SettleTest is Test {
 
         vm.prank(operator);
         vm.expectRevert(
-            abi.encodeWithSelector(Vault.InsufficientBalance.selector, address(tokenA), BASE_AMOUNT, 0)
+            abi.encodeWithSelector(Vault.SettleInsufficientBalance.selector, bytes32(uint256(101)), poor)
         );
         settle.batchSettle(_makeBatch(trades));
 
@@ -399,13 +399,9 @@ contract SettleTest is Test {
         trades[0] = t;
 
         vm.prank(operator);
+        // 费用腿余额不足同样抛 SettleInsufficientBalance，from 是费用付款方（maker）
         vm.expectRevert(
-            abi.encodeWithSelector(
-                Vault.InsufficientBalance.selector,
-                address(tokenA),
-                FUND + BASE_AMOUNT + 1 ether,
-                FUND + BASE_AMOUNT
-            )
+            abi.encodeWithSelector(Vault.SettleInsufficientBalance.selector, TRADE_ID, maker)
         );
         settle.batchSettle(_makeBatch(trades));
 

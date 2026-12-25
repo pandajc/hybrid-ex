@@ -198,21 +198,11 @@ func (s *SettlementScanner) scanOnce() {
 	// 批次落库：batchId 由成交列表内容确定性生成（同一批内容 → 同一 batchId，
 	// 重复组批/链上重复调用幂等），Settle contract 的 settledTrades 映射按 tradeId
 	// 防重，settle_batch_tab 是结算事件消费侧反查成交列表的依据
-	ids := make([]int64, 0, len(list))
-	for _, t := range list {
-		ids = append(ids, t.TradeID)
-	}
-	idsJSON, err := json.Marshal(ids)
-	if err != nil {
-		logc.Errorf(ctx, "settlement batch marshal trade ids err: %v", err)
-		return
-	}
-	sum := sha256.Sum256(idsJSON)
-	batchId := "0x" + hex.EncodeToString(sum[:])
+	batchId := deriveBatchId(tradeIdListOf(list))
 	inserted, err := s.batchDAO.Insert(ctx, &dao.SettleBatch{
 		BatchID:  batchId,
-		TradeIds: string(idsJSON),
-		Count:    int32(len(ids)),
+		TradeIds: marshalTradeIds(tradeIdListOf(list)),
+		Count:    int32(len(list)),
 	})
 	if err != nil {
 		logc.Errorf(ctx, "settlement batch insert err: %v", err)
@@ -244,4 +234,36 @@ func splitMarket(market string) (string, string, error) {
 		return "", "", fmt.Errorf("invalid market %q, expect BASE-QUOTE", market)
 	}
 	return parts[0], parts[1], nil
+}
+
+// tradeIdListOf 批次成交 ID 列表（保持传入顺序，供 batchId 派生与批次落库）
+func tradeIdListOf(list []TradeSettlement) []int64 {
+	ids := make([]int64, 0, len(list))
+	for _, t := range list {
+		ids = append(ids, t.TradeID)
+	}
+	return ids
+}
+
+// deriveBatchId 批次 ID 由成交列表内容确定性生成（同一批内容 -> 同一 batchId，
+// 重复组批/链上重复调用幂等）；二分剔除产生的子批次内容不同 -> 子批次 ID 不同，
+// 链上 batchId/tradeId 双重幂等保证剔除重试不重复结算
+func deriveBatchId(ids []int64) string {
+	idsJSON, err := json.Marshal(ids)
+	if err != nil {
+		// int64 列表 marshal 不会失败，防御性兜底：退化为按内容拼接
+		panic(fmt.Errorf("marshal trade ids: %w", err))
+	}
+	sum := sha256.Sum256(idsJSON)
+	return "0x" + hex.EncodeToString(sum[:])
+}
+
+// marshalTradeIds 成交 ID 列表 -> settle_batch_tab.trade_ids（JSONB 列），
+// 失败 panic（同 deriveBatchId，int64 列表不可能失败）
+func marshalTradeIds(ids []int64) string {
+	idsJSON, err := json.Marshal(ids)
+	if err != nil {
+		panic(fmt.Errorf("marshal trade ids: %w", err))
+	}
+	return string(idsJSON)
 }

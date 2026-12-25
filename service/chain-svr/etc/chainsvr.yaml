@@ -16,10 +16,10 @@ Chain:
   ScanInterval: 10s
   # 区块扫描：与 Vault contract 交互的事件（充值/强制提现）
   RpcUrl: http://127.0.0.1:8545
-  # 合约地址来自 contracts/script/Deploy.s.sol 部署输出（2026-12-23 anvil 全新部署，
+  # 合约地址来自 contracts/script/Deploy.s.sol 部署输出（2026-12-25 SettleInsufficientBalance 带参错误重部署，
   # TokenA-D 已注册进 Vault），合约重部署后两处（含 trade-svr Sig.VaultAddr）一起更新
-  VaultAddress: "0xDc64a140Aa3E981100a9becA4E685f962f0cF6C9"
-  SettleAddress: "0x5FC8d32690cc91D4c39d9d3abcBD16989F875707"
+  VaultAddress: "0x0B306BF915C4d645ff596e518fAf3F9669b97016"
+  SettleAddress: "0x959922bE3CAee4b8Cd9a407cc3ac1C251C2007B1"
   # operator 私钥：SettlementBatch EIP-712 签名 + batchSettle 交易发送
   # （本地开发用 anvil 默认账户 #0，须与 Settle 部署时的 operator 一致；
   # 生产环境严禁将私钥提交仓库，改用密钥管理服务注入）

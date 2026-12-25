@@ -22,6 +22,7 @@ const (
 	TradeSvr_Ping_FullMethodName                 = "/trade_svr.Trade_svr/Ping"
 	TradeSvr_CreateOrder_FullMethodName          = "/trade_svr.Trade_svr/CreateOrder"
 	TradeSvr_CancelOrder_FullMethodName          = "/trade_svr.Trade_svr/CancelOrder"
+	TradeSvr_Withdraw_FullMethodName             = "/trade_svr.Trade_svr/Withdraw"
 	TradeSvr_GetRecentTrades_FullMethodName      = "/trade_svr.Trade_svr/GetRecentTrades"
 	TradeSvr_GetRecentSettlements_FullMethodName = "/trade_svr.Trade_svr/GetRecentSettlements"
 )
@@ -33,6 +34,9 @@ type TradeSvrClient interface {
 	Ping(ctx context.Context, in *Request, opts ...grpc.CallOption) (*Response, error)
 	CreateOrder(ctx context.Context, in *CreateOrderRequest, opts ...grpc.CallOption) (*CreateOrderResponse, error)
 	CancelOrder(ctx context.Context, in *CancelOrderRequest, opts ...grpc.CallOption) (*CancelOrderResponse, error)
+	// Withdraw 常规提现：验签 → 冻结 settled_available → 落提现单(PENDING) + 冻结流水，
+	// 链上提交/事件实扣由 chain-svr 与 trade-svr 消费侧异步完成
+	Withdraw(ctx context.Context, in *WithdrawRequest, opts ...grpc.CallOption) (*WithdrawResponse, error)
 	// GetRecentTrades 最近成交流水（trade_tab 按 trade_time 降序）
 	GetRecentTrades(ctx context.Context, in *RecentTradesReq, opts ...grpc.CallOption) (*RecentTradesResp, error)
 	// GetRecentSettlements 最近链上结算（settle_batch_tab 关联 trade_tab 真实数据）
@@ -77,6 +81,16 @@ func (c *tradeSvrClient) CancelOrder(ctx context.Context, in *CancelOrderRequest
 	return out, nil
 }
 
+func (c *tradeSvrClient) Withdraw(ctx context.Context, in *WithdrawRequest, opts ...grpc.CallOption) (*WithdrawResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(WithdrawResponse)
+	err := c.cc.Invoke(ctx, TradeSvr_Withdraw_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *tradeSvrClient) GetRecentTrades(ctx context.Context, in *RecentTradesReq, opts ...grpc.CallOption) (*RecentTradesResp, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(RecentTradesResp)
@@ -104,6 +118,9 @@ type TradeSvrServer interface {
 	Ping(context.Context, *Request) (*Response, error)
 	CreateOrder(context.Context, *CreateOrderRequest) (*CreateOrderResponse, error)
 	CancelOrder(context.Context, *CancelOrderRequest) (*CancelOrderResponse, error)
+	// Withdraw 常规提现：验签 → 冻结 settled_available → 落提现单(PENDING) + 冻结流水，
+	// 链上提交/事件实扣由 chain-svr 与 trade-svr 消费侧异步完成
+	Withdraw(context.Context, *WithdrawRequest) (*WithdrawResponse, error)
 	// GetRecentTrades 最近成交流水（trade_tab 按 trade_time 降序）
 	GetRecentTrades(context.Context, *RecentTradesReq) (*RecentTradesResp, error)
 	// GetRecentSettlements 最近链上结算（settle_batch_tab 关联 trade_tab 真实数据）
@@ -126,6 +143,9 @@ func (UnimplementedTradeSvrServer) CreateOrder(context.Context, *CreateOrderRequ
 }
 func (UnimplementedTradeSvrServer) CancelOrder(context.Context, *CancelOrderRequest) (*CancelOrderResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CancelOrder not implemented")
+}
+func (UnimplementedTradeSvrServer) Withdraw(context.Context, *WithdrawRequest) (*WithdrawResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Withdraw not implemented")
 }
 func (UnimplementedTradeSvrServer) GetRecentTrades(context.Context, *RecentTradesReq) (*RecentTradesResp, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetRecentTrades not implemented")
@@ -208,6 +228,24 @@ func _TradeSvr_CancelOrder_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _TradeSvr_Withdraw_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(WithdrawRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeSvrServer).Withdraw(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TradeSvr_Withdraw_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeSvrServer).Withdraw(ctx, req.(*WithdrawRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _TradeSvr_GetRecentTrades_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(RecentTradesReq)
 	if err := dec(in); err != nil {
@@ -262,6 +300,10 @@ var TradeSvr_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CancelOrder",
 			Handler:    _TradeSvr_CancelOrder_Handler,
+		},
+		{
+			MethodName: "Withdraw",
+			Handler:    _TradeSvr_Withdraw_Handler,
 		},
 		{
 			MethodName: "GetRecentTrades",

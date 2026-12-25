@@ -47,6 +47,28 @@ message CancelOrderResponse {
   string status = 2;  // CANCELED 直接取消完成 / CANCEL_REQUESTED 已请求取消（异步经撮合确认）
 }
 
+// Withdraw 常规提现请求
+// wallet 不在消息中传递,从 gRPC metadata(context)中获取
+message WithdrawRequest {
+  string token = 1;        // 必填：token 符号（如 TOKENA/NATIVE），仅支持已结算余额
+  string amount = 2;       // 必填：人读十进制串
+  // 必填：提现单号，32 字节 hex（0x 前缀可选，服务端归一为无前缀小写），
+  // DB/签名 message/链上事件三处同形态，事件↔提现单精确关联
+  string withdraw_id = 3;
+  // 签名过期时间（unix 秒），0 = 永不过期；入签字段，链上强制校验
+  int64 expire_at = 4;
+  // 必填：Withdraw(user, token, amount, withdrawId, expireAt) 的 EIP-712 签名
+  // （common/contracts/vault，域 EIP712("Vault","1.0")，token 为链上地址、amount
+  // 为链上最小单位），trade-svr 链下验签后原样透传链上验签
+  string signature = 5;
+}
+
+message WithdrawResponse {
+  string withdraw_id = 1;
+  // PENDING 已冻结待上链提交 / DUPLICATE 重复请求（幂等返回当前状态）
+  string status = 2;
+}
+
 
 message RecentTradesReq {
   string market = 1;
@@ -85,6 +107,9 @@ service Trade_svr {
   rpc Ping(Request) returns(Response);
   rpc CreateOrder(CreateOrderRequest) returns(CreateOrderResponse);
   rpc CancelOrder(CancelOrderRequest) returns(CancelOrderResponse);
+  // Withdraw 常规提现：验签 → 冻结 settled_available → 落提现单(PENDING) + 冻结流水，
+  // 链上提交/事件实扣由 chain-svr 与 trade-svr 消费侧异步完成
+  rpc Withdraw(WithdrawRequest) returns(WithdrawResponse);
   // GetRecentTrades 最近成交流水（trade_tab 按 trade_time 降序）
   rpc GetRecentTrades(RecentTradesReq) returns(RecentTradesResp);
   // GetRecentSettlements 最近链上结算（settle_batch_tab 关联 trade_tab 真实数据）

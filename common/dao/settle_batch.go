@@ -26,7 +26,10 @@ type SettleBatchDAO interface {
 	FindByBatchId(ctx context.Context, batchId string) (*SettleBatch, error)
 	// MarkSubmitted 批次置为已提交（tx 确认成功后回写；幂等：仅待提交状态更新）
 	MarkSubmitted(ctx context.Context, batchId string, txHash string) error
-	// MarkFailed 批次置为失败（tx revert 终态，告警人工排查；仅待提交状态更新）
+	// MarkFailed 批次置为失败（仅待提交状态更新）。两种语义：
+	//   a) tx 链上 revert 终态（告警人工排查，不重试）；
+	//   b) 模拟 revert 二分剔除时标记「被子批次取代」的父批次
+	//（残余成交 settle_status 仍为待结算，由下一轮扫描重新组批续作）
 	MarkFailed(ctx context.Context, batchId string, txHash string) error
 	// MarkConfirmed 回填链上确认时间（settle_done 消费侧收到 BatchSettleEvent 后写入，
 	// 毫秒时间戳；重复事件重复写入同值，幂等）

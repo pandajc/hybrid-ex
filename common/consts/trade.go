@@ -62,6 +62,9 @@ const (
 	TradeSettleStatusPending TradeSettleStatus = 0
 	// TradeSettleStatusSettled 链上已结算：Settle contract 结算事件确认（终态）
 	TradeSettleStatusSettled TradeSettleStatus = 1
+	// TradeSettleStatusFailed 结算失败待人工：eth_call 模拟确认单笔必然 revert
+	// （冻结不足/金额超限等），告警人工修复后将状态重置为 0 由扫描续作
+	TradeSettleStatusFailed TradeSettleStatus = 2
 )
 
 // SettleBatchStatus 上链提交状态（settle_batch_tab.status）
@@ -73,8 +76,9 @@ const (
 	// SettleBatchStatusSubmitted 已提交上链：batchSettle 交易确认成功
 	// （批次终态以 BatchSettleEvent 消费侧的 trade_tab.settle_status 为准）
 	SettleBatchStatusSubmitted SettleBatchStatus = 1
-	// SettleBatchStatusFailed 提交失败：交易 revert（多为链上重复结算/域配置不一致），
-	// 终态不重试，告警人工排查
+	// SettleBatchStatusFailed 提交失败：交易 revert（多为链上重复结算/域配置不一致）
+	// 终态不重试告警人工；或提交前模拟 revert 二分剔除时「被子批次取代」的父批次
+	// （残余成交由下一轮扫描重新组批，批次行本身不再复用）
 	SettleBatchStatusFailed SettleBatchStatus = 2
 )
 
@@ -85,6 +89,43 @@ func (s SettleBatchStatus) String() string {
 	case SettleBatchStatusSubmitted:
 		return "SUBMITTED"
 	case SettleBatchStatusFailed:
+		return "FAILED"
+	}
+	return "UNKNOWN"
+}
+
+// WithdrawStatus 常规提现单状态机（withdraw_tab.status）。
+// 链上终局以 WithdrawByAdminEvent 消费侧（withdraw_tab DONE + Redis 实扣）为准，
+// SUBMITTED 只是提交器的本地确认（WaitMined 成功）
+type WithdrawStatus int16
+
+const (
+	// WithdrawStatusPending 待提交：Redis 冻结 + 提现单/冻结流水已落库，等待链上提交
+	WithdrawStatusPending WithdrawStatus = 0
+	// WithdrawStatusSubmitting 提交中：提交器已占单（发交易前置位，防崩溃重发双提），
+	// 交易可能已广播未确认；重启后该状态不自动重提，卡单告警人工
+	WithdrawStatusSubmitting WithdrawStatus = 1
+	// WithdrawStatusSubmitted 已上链确认：batchSettle 同款 WaitMined 成功，
+	// 等待 BlockScanner 扫到 WithdrawByAdminEvent 后消费终态
+	WithdrawStatusSubmitted WithdrawStatus = 2
+	// WithdrawStatusDone 事件消费完成终态：Redis 实扣 + WITHDRAW 流水落库
+	WithdrawStatusDone WithdrawStatus = 3
+	// WithdrawStatusFailed 提交失败终态：交易 revert（签名/过期/链上余额不足等），
+	// 触发 withdraw_failed 消息走自动解冻，不重试
+	WithdrawStatusFailed WithdrawStatus = 4
+)
+
+func (s WithdrawStatus) String() string {
+	switch s {
+	case WithdrawStatusPending:
+		return "PENDING"
+	case WithdrawStatusSubmitting:
+		return "SUBMITTING"
+	case WithdrawStatusSubmitted:
+		return "SUBMITTED"
+	case WithdrawStatusDone:
+		return "DONE"
+	case WithdrawStatusFailed:
 		return "FAILED"
 	}
 	return "UNKNOWN"
@@ -107,4 +148,13 @@ const (
 	BalanceFlowTypeSettleSell BalanceFlowType = "SETTLE_SELL"
 	// BalanceFlowTypeSettleBuy 链上结算：买方买入腿净额 pending → settled（biz_no=tradeId:BUYER_SETTLE）
 	BalanceFlowTypeSettleBuy BalanceFlowType = "SETTLE_BUY"
+	// BalanceFlowTypeWithdrawFreeze 提现冻结（settled_available → settled_frozen，
+	// available 减少，biz_no=withdrawId，amount 为负）
+	BalanceFlowTypeWithdrawFreeze BalanceFlowType = "WITHDRAW_FREEZE"
+	// BalanceFlowTypeWithdraw 提现实扣（WithdrawByAdminEvent 确认后 settled_frozen
+	// 消耗，amount 为负，biz_no=withdrawId）
+	BalanceFlowTypeWithdraw BalanceFlowType = "WITHDRAW"
+	// BalanceFlowTypeWithdrawUnfreeze 提现失败解冻（settled_frozen → settled_available
+	// 回补，biz_no=withdrawId，amount 为正）
+	BalanceFlowTypeWithdrawUnfreeze BalanceFlowType = "WITHDRAW_UNFREEZE"
 )

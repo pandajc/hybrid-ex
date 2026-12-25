@@ -24,6 +24,10 @@ type MatchSvrConfig struct {
 }
 type MarketConfig struct {
 	Market string
+	// Partition 该市场订单 topic 的分区号（默认 0）。新市场上线在此登记分区，
+	// 无需改代码；生产必须与 trade-svr 的 MarketPartitions 保持一致
+	//（同一映射决定 outbox 投递与撮合消费两侧的分区路由）
+	Partition int `json:",default=0"`
 }
 
 // KafkaConfig Kafka 配置

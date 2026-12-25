@@ -29,6 +29,7 @@ func InitializeApp(ctx context.Context) (*app.App, error) {
 	settleBatchDAO := kessoku.Bind[dao.SettleBatchDAO](kessoku.Provide(dao.NewSettleBatchDAO)).Fn()(db)
 	tokenDAO := kessoku.Bind[dao.TokenDAO](kessoku.Provide(dao.NewTokenDAO)).Fn()(db)
 	blockScanDAO := kessoku.Bind[dao.BlockScanDAO](kessoku.Provide(dao.NewBlockScanDAO)).Fn()(db)
+	withdrawDAO := kessoku.Bind[dao.WithdrawDAO](kessoku.Provide(dao.NewWithdrawDAO)).Fn()(db)
 	var err1 error
 	settlementScanner, err1 := kessoku.Provide(logic.NewSettlementScanner).Fn()(ctx, serviceContext, tradeDAO, settleBatchDAO, tokenDAO)
 	if err1 != nil {
@@ -41,6 +42,12 @@ func InitializeApp(ctx context.Context) (*app.App, error) {
 		var zero *app.App
 		return zero, err2
 	}
-	app0 := kessoku.Provide(app.NewApp).Fn()(config0, settlementScanner, blockScanner)
+	var err3 error
+	withdrawSubmitter, err3 := kessoku.Provide(logic.NewWithdrawSubmitter).Fn()(ctx, serviceContext, withdrawDAO, tokenDAO)
+	if err3 != nil {
+		var zero *app.App
+		return zero, err3
+	}
+	app0 := kessoku.Provide(app.NewApp).Fn()(config0, settlementScanner, blockScanner, withdrawSubmitter)
 	return app0, nil
 }

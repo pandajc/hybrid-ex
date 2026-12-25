@@ -5,11 +5,13 @@
 //
 // 运行：go test -tags integration ./tests/integration/ -v -run TestResetEnvironment -count=1
 //
-// Kafka 部分（删 topic 会连带清消费组 offset，然后重建）：
+// Kafka 部分（删 topic 会连带清消费组 offset，然后重建）。注意：容器内 CLI 走
+// EXTERNAL listener（localhost:9092）会报 UnsupportedVersionException，用 INTERNAL：
 //
-//	for t in limit_order market_order cancel_order match_trade; do
-//	  docker exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --delete --topic $t
-//	  docker exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --topic $t --partitions 1 --replication-factor 1
+//	for t in limit_order market_order cancel_order match_trade balance_flow \
+//	         force_withdraw order_cancel_result settle_done withdraw_done withdraw_failed; do
+//	  docker exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --delete --topic $t
+//	  docker exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --topic $t --partitions 1 --replication-factor 1
 //	done
 package integration
 

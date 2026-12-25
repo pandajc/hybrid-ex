@@ -48,6 +48,7 @@ const (
 	eventNameDeposit            = "DepositEvent"
 	eventNameApplyForceWithdraw = "ApplyForceWithdrawEvent"
 	eventNameForceWithdraw      = "ForceWithdrawEvent"
+	eventNameWithdrawByAdmin    = "WithdrawByAdminEvent"
 )
 
 // 初始化错误消息
@@ -95,6 +96,8 @@ type BlockScanner struct {
 	settleProducer mq.IProducer
 	// forceProducer 强制提现申请 → force_withdraw 主题
 	forceProducer mq.IProducer
+	// withdrawDoneProducer 常规提现链上确认 → withdraw_done 主题
+	withdrawDoneProducer mq.IProducer
 	// eventIDs 事件名 → 事件 ID（topic0）映射：初始化时从 Vault ABI 解析一次，
 	// handleLog 按 topics[0] 匹配分发
 	eventIDs map[string]common.Hash
@@ -119,24 +122,25 @@ func NewBlockScanner(ctx context.Context, svcCtx *svc.ServiceContext,
 	if len(svcCtx.Config.Kafka.Brokers) == 0 {
 		return nil, fmt.Errorf(errKafkaBrokersRequired)
 	}
-	depositProducer, forceProducer := newProducers(svcCtx.Config.Kafka.Brokers)
+	depositProducer, forceProducer, withdrawDoneProducer := newProducers(svcCtx.Config.Kafka.Brokers)
 	settleProducer := mq.NewKafkaProducer(svcCtx.Config.Kafka.Brokers, consts.TopicSettleDone, &kafka.Hash{})
 	return &BlockScanner{
-		ctx:             ctx,
-		svcCtx:          svcCtx,
-		blockScanDAO:    blockScanDAO,
-		tokenDAO:        tokenDAO,
-		client:          client,
-		filterer:        filterer,
-		settleFilterer:  settleFilterer,
-		vaultAddr:       vaultAddr,
-		settleAddr:      settleAddr,
-		tokenMap:        tokenMap,
-		tokenDecimals:   tokenDecimals,
-		eventIDs:        eventIDs,
-		depositProducer: depositProducer,
-		forceProducer:   forceProducer,
-		settleProducer:  settleProducer,
+		ctx:                  ctx,
+		svcCtx:               svcCtx,
+		blockScanDAO:         blockScanDAO,
+		tokenDAO:             tokenDAO,
+		client:               client,
+		filterer:             filterer,
+		settleFilterer:       settleFilterer,
+		vaultAddr:            vaultAddr,
+		settleAddr:           settleAddr,
+		tokenMap:             tokenMap,
+		tokenDecimals:        tokenDecimals,
+		eventIDs:             eventIDs,
+		depositProducer:      depositProducer,
+		forceProducer:        forceProducer,
+		withdrawDoneProducer: withdrawDoneProducer,
+		settleProducer:       settleProducer,
 	}, nil
 }
 
@@ -185,7 +189,8 @@ func parseEventIDs() (map[string]common.Hash, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse vault abi: %w", err)
 	}
-	names := []string{eventNameAddToken, eventNameDeposit, eventNameApplyForceWithdraw, eventNameForceWithdraw}
+	names := []string{eventNameAddToken, eventNameDeposit, eventNameApplyForceWithdraw,
+		eventNameForceWithdraw, eventNameWithdrawByAdmin}
 	eventIDs := make(map[string]common.Hash, len(names))
 	for _, name := range names {
 		ev, ok := contractABI.Events[name]
@@ -197,11 +202,12 @@ func parseEventIDs() (map[string]common.Hash, error) {
 	return eventIDs, nil
 }
 
-// newProducers 组装事件分发用的 Kafka 生产者：充值流水、强制提现申请
-func newProducers(brokers []string) (mq.IProducer, mq.IProducer) {
+// newProducers 组装事件分发用的 Kafka 生产者：充值流水、强制提现申请、常规提现确认
+func newProducers(brokers []string) (mq.IProducer, mq.IProducer, mq.IProducer) {
 	depositProducer := mq.NewKafkaProducer(brokers, consts.TopicBalanceFlow, &kafka.Hash{})
 	forceProducer := mq.NewKafkaProducer(brokers, consts.TopicForceWithdraw, &kafka.Hash{})
-	return depositProducer, forceProducer
+	withdrawDoneProducer := mq.NewKafkaProducer(brokers, consts.TopicWithdrawDone, &kafka.Hash{})
+	return depositProducer, forceProducer, withdrawDoneProducer
 }
 
 // Start 启动扫描循环（后台协程），ctx 取消后退出
@@ -317,6 +323,10 @@ func (s *BlockScanner) handleLog(ctx context.Context, lg *types.Log) error {
 				strings.ToLower(ev.User.String()), lg.TxHash.String())
 			return nil
 		}
+	case s.eventIDs[eventNameWithdrawByAdmin]:
+		if ev, err := s.filterer.ParseWithdrawByAdminEvent(*lg); err == nil {
+			return s.handleWithdrawByAdmin(ctx, ev, lg)
+		}
 	}
 	return nil
 }
@@ -421,6 +431,34 @@ func (s *BlockScanner) handleForceWithdraw(ctx context.Context, ev *vault.VaultA
 		return fmt.Errorf("produce force withdraw msg tx %s: %w", msg.TxHash, err)
 	}
 	logc.Infof(ctx, "force withdraw event dispatched, wallet: %v, tx: %v", msg.Wallet, msg.TxHash)
+	return nil
+}
+
+// handleWithdrawByAdmin 常规提现链上确认事件：WithdrawByAdminEvent 带提现单号
+// （indexed withdrawId，与 withdraw_tab 主键同形态），事件↔提现单精确关联 →
+// WithdrawDoneMessage → withdraw_done 主题（key=wallet，同一钱包落同一分区保证流水顺序）
+func (s *BlockScanner) handleWithdrawByAdmin(ctx context.Context, ev *vault.VaultWithdrawByAdminEvent, lg *types.Log) error {
+	token, decimals := s.tokenInfo(ev.Token)
+	// 链上最小单位 → 人读单位：提现额由链下换算后提交（整最小单位），换算回人读值精确
+	amount := decimal.NewFromBigInt(ev.Amount, -int32(decimals))
+	msg := mq.WithdrawDoneMessage{
+		Wallet:      strings.ToLower(ev.User.String()),
+		Token:       token,
+		Amount:      amount,
+		WithdrawId:  vault.WithdrawIDHex(ev.WithdrawId),
+		TxHash:      lg.TxHash.String(),
+		BlockNumber: int64(lg.BlockNumber),
+		BlockTime:   time.Now().UnixMilli(), // 日志不携带链上时间戳，用处理时刻（参考信息）
+	}
+	data, err := json.Marshal(msg)
+	if err != nil {
+		return fmt.Errorf("marshal withdraw done msg, withdrawId %s: %w", msg.WithdrawId, err)
+	}
+	if err := s.withdrawDoneProducer.SendMessage(ctx, msg.Wallet, data); err != nil {
+		return fmt.Errorf("produce withdraw done msg, withdrawId %s: %w", msg.WithdrawId, err)
+	}
+	logc.Infof(ctx, "withdraw by admin event dispatched, wallet: %v, token: %v, amount: %v, withdrawId: %v, tx: %v",
+		msg.Wallet, msg.Token, msg.Amount.String(), msg.WithdrawId, msg.TxHash)
 	return nil
 }
 
