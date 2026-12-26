@@ -16,11 +16,6 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 		[]rest.Route{
 			{
 				Method:  http.MethodGet,
-				Path:    "/",
-				Handler: IndexHandler(serverCtx),
-			},
-			{
-				Method:  http.MethodGet,
 				Path:    "/api/depth/:market",
 				Handler: DepthHandler(serverCtx),
 			},

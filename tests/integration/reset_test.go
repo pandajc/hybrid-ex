@@ -10,8 +10,8 @@
 //
 //	for t in limit_order market_order cancel_order match_trade balance_flow \
 //	         force_withdraw order_cancel_result settle_done withdraw_done withdraw_failed; do
-//	  docker exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --delete --topic $t
-//	  docker exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --topic $t --partitions 1 --replication-factor 1
+//	  docker exec ex-kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --delete --topic $t
+//	  docker exec ex-kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --topic $t --partitions 1 --replication-factor 1
 //	done
 package integration
 

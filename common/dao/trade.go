@@ -2,6 +2,7 @@ package dao
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"hybrid-ex/common/consts"
@@ -83,6 +84,9 @@ type TradeDAO interface {
 	// 按 updated_at 降序，走 idx_trade_tab_settled_recent 部分索引），
 	// 供 GetRecentSettlements 展示；market 为空则不过滤
 	FindRecentSettledTrades(ctx context.Context, market string, limit int) ([]*Trade, error)
+	// FindRecentByWallet 查询钱包相关的最近成交（taker 或 maker 维度，trade_time
+	// 降序），供 dashboard「我的成交」展示；market 为空则不过滤
+	FindRecentByWallet(ctx context.Context, wallet, market string, limit int) ([]*Trade, error)
 }
 
 type tradeDAO struct {
@@ -201,6 +205,23 @@ func (d *tradeDAO) FindRecentSettledTrades(ctx context.Context, market string, l
 		stmt = stmt.Where(t.Market.Eq(market))
 	}
 	return stmt.Order(t.UpdatedAt.Desc()).Limit(limit).Find()
+}
+
+// FindRecentByWallet 查询钱包相关的最近成交（taker 或 maker 任一维度命中，
+// trade_time 降序）。wallet 入库统一小写（metadata 原样入库），OR 双维命中
+// 走原生 SQL（gen 无 Or 组合条件的表达式 API）
+func (d *tradeDAO) FindRecentByWallet(ctx context.Context, wallet, market string, limit int) ([]*Trade, error) {
+	var rows []*Trade
+	stmt := d.q.TradeTab.WithContext(ctx).UnderlyingDB()
+	if market != "" {
+		stmt = stmt.Where("market = ?", market)
+	}
+	err := stmt.Where("(lower(taker_wallet) = ? OR lower(maker_wallet) = ?)",
+		strings.ToLower(wallet), strings.ToLower(wallet)).
+		Order("trade_time desc").
+		Limit(limit).
+		Find(&rows).Error
+	return rows, err
 }
 
 // UpdateFees 固化清算计算的双边费用到成交行（无条件覆盖，重做清算写入同值，幂等）

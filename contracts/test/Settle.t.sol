@@ -14,11 +14,11 @@ contract SettleTest is Test {
     ERC20Mock internal tokenA; // base token
     ERC20Mock internal tokenB; // quote token
 
-    // operator 必须持私钥以对 batch 做 EIP-712 签名,取 anvil 默认账户 #0/#1
-    uint256 internal constant OPERATOR_KEY = 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80;
-    uint256 internal constant NEW_OPERATOR_KEY = 0x59c6995e998f97a5a0034912ca6f1079d568cba0a1ee8a0d584b365dd0dc32b;
-    // 非 operator 签名者,用于验证签名主体校验
-    uint256 internal constant OTHER_KEY = 0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a;
+    // 私钥不硬编码：setUp 从 contracts/.env（forge 自动加载）读取，键见
+    // 仓库根 .env.example。operator #0 / 新 operator #1 / 非 operator 签名者 #2
+    uint256 internal operatorKey;
+    uint256 internal newOperatorKey;
+    uint256 internal otherKey;
 
     address internal operator;
     address internal newOperator;
@@ -43,9 +43,12 @@ contract SettleTest is Test {
     uint256 internal constant FUND = 1_000_000 ether;
 
     function setUp() public {
-        operator = vm.addr(OPERATOR_KEY);
-        newOperator = vm.addr(NEW_OPERATOR_KEY);
-        otherSigner = vm.addr(OTHER_KEY);
+        operatorKey = vm.envUint("ANVIL_KEY_0");
+        newOperatorKey = vm.envUint("ANVIL_KEY_1");
+        otherKey = vm.envUint("ANVIL_KEY_2");
+        operator = vm.addr(operatorKey);
+        newOperator = vm.addr(newOperatorKey);
+        otherSigner = vm.addr(otherKey);
 
         vault = new Vault();
         // feeWallet 由构造器初始化,无需再调 updateFeeWallet
@@ -109,7 +112,7 @@ contract SettleTest is Test {
         view
         returns (Settle.SettlementBatch memory b)
     {
-        b = _signedBatch(_unsignedBatch(trades), OPERATOR_KEY);
+        b = _signedBatch(_unsignedBatch(trades), operatorKey);
     }
 
     function _unsignedBatch(Settle.Trade[] memory trades)
@@ -271,7 +274,7 @@ contract SettleTest is Test {
         // batch 由非 operator 私钥签名,recovered 地址不匹配
         vm.prank(maker);
         vm.expectRevert(bytes("invalid operator signature"));
-        settle.batchSettle(_signedBatch(_unsignedBatch(trades), OTHER_KEY));
+        settle.batchSettle(_signedBatch(_unsignedBatch(trades), otherKey));
     }
 
     function test_RevertIf_BatchSettle_EmptySignature() public {
@@ -334,7 +337,7 @@ contract SettleTest is Test {
         // 新 batchId 但复用已结算的 tradeId;batchId 入签,改动后必须重新签名
         Settle.SettlementBatch memory batch2 = _unsignedBatch(trades);
         batch2.batchId = bytes32(uint256(2));
-        batch2 = _signedBatch(batch2, OPERATOR_KEY);
+        batch2 = _signedBatch(batch2, operatorKey);
         vm.expectRevert(abi.encodeWithSelector(Settle.DuplicatedTradeError.selector, trades[0].tradeId));
         settle.batchSettle(batch2);
         vm.stopPrank();
@@ -465,7 +468,7 @@ contract SettleTest is Test {
 
         // 新 operator 的私钥签名可结算
         vm.prank(newOperator);
-        settle.batchSettle(_signedBatch(_unsignedBatch(trades), NEW_OPERATOR_KEY));
+        settle.batchSettle(_signedBatch(_unsignedBatch(trades), newOperatorKey));
 
         // 旧 operator 私钥签名失效,同 batchId 再次结算被拒
         vm.prank(operator);

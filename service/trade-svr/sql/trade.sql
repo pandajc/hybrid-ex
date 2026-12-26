@@ -69,3 +69,11 @@ ALTER TABLE trade_tab ADD COLUMN IF NOT EXISTS maker_fee NUMERIC(38,18) NOT NULL
 ALTER TABLE trade_tab ADD COLUMN IF NOT EXISTS taker_fee NUMERIC(38,18) NOT NULL DEFAULT 0;
 COMMENT ON COLUMN trade_tab.maker_fee IS 'maker 侧手续费（maker 收到 token 计价，清算时固化，上链划转 feeWallet）';
 COMMENT ON COLUMN trade_tab.taker_fee IS 'taker 侧手续费（taker 收到 token 计价，清算时固化，上链划转 feeWallet）';
+
+-- 2026-12-26 dashboard「我的成交」：FindRecentByWallet 按 taker/maker 钱包维度
+-- 查最近成交（trade_time 降序），补两个钱包索引（已有 (taker_order_id, maker_order_id)
+-- 唯一键与 (market, trade_time) 索引均无 wallet 前缀，用不上）
+CREATE INDEX IF NOT EXISTS idx_trade_tab_taker_wallet ON trade_tab (taker_wallet, trade_time);
+CREATE INDEX IF NOT EXISTS idx_trade_tab_maker_wallet ON trade_tab (maker_wallet, trade_time);
+COMMENT ON INDEX idx_trade_tab_taker_wallet IS 'taker 钱包维度最近成交查询（dashboard 我的成交）';
+COMMENT ON INDEX idx_trade_tab_maker_wallet IS 'maker 钱包维度最近成交查询（dashboard 我的成交）';

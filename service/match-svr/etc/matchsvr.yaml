@@ -17,6 +17,11 @@ Markets:
   # MarketPartitions 配置一致（同一映射决定 outbox 投递与撮合消费两侧路由）
   - Market: TOKENA-TOKENB
     Partition: 0
+  # 集成测试 seed 用例专用市场（tests/integration/seed_test.go）：独立盘口
+  # 永无历史残单污染——TOKENA-TOKENB 的撮合内存簿会跨套件残留挂单，而
+  # TestResetEnvironment 只清 Redis 不清内存簿，同价位残单会先于本轮挂单被吃掉
+  - Market: TOKENC-TOKEND
+    Partition: 1
 
 # 定时快照间隔（秒），深度可视化按此频率刷新
 SnapshotIntervalSecs: 2

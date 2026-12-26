@@ -7,8 +7,10 @@ package di
 
 import (
 	"flag"
+	"os"
 
 	"hybrid-ex/common/dao"
+	"hybrid-ex/common/envcfg"
 	"hybrid-ex/service/chain-svr/internal/app"
 	"hybrid-ex/service/chain-svr/internal/config"
 	"hybrid-ex/service/chain-svr/internal/logic"
@@ -18,13 +20,21 @@ import (
 	"github.com/zeromicro/go-zero/core/conf"
 )
 
-// NewConfig 解析 -f 指定的配置文件
+// NewConfig 解析 -f 指定的配置文件。私钥不在 yaml 中：先加载 .env（向上查找
+// 仓库根，见 .env.example），yaml 留空时回退环境变量 OPERATOR_PRIVATE_KEY
+// （真实环境变量优先于 .env，部署系统注入覆盖）
 func NewConfig() (*config.Config, error) {
 	configFile := flag.String("f", "etc/chainsvr.yaml", "the config file")
 	flag.Parse()
+	if err := envcfg.Load(); err != nil {
+		return nil, err
+	}
 	var c config.Config
 	if err := conf.Load(*configFile, &c); err != nil {
 		return nil, err
+	}
+	if c.Chain.OperatorPrivateKey == "" {
+		c.Chain.OperatorPrivateKey = os.Getenv("OPERATOR_PRIVATE_KEY")
 	}
 	return &c, nil
 }

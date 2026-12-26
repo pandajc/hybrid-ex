@@ -66,16 +66,23 @@ func deposit(t *testing.T, ctx context.Context, rdb *redis.Redis, wallet, token 
 	}
 }
 
-// createOrder 调 trade-svr 下单（wallet 走 gRPC metadata，请求带 EIP-712 签名，
-// 服务端验签失败将拒绝；expireAt=0 永不过期）
+// createOrder 调 trade-svr 下单（默认 TOKENA-TOKENB 市场，其余见 createOrderInMarket）
 func createOrder(t *testing.T, ctx context.Context, cli tradesvrclient.TradeSvr,
 	key *ecdsa.PrivateKey, orderId, side, price, amount string, nonce uint64) {
+	t.Helper()
+	createOrderInMarket(t, ctx, cli, key, orderId, testMarket, side, price, amount, nonce)
+}
+
+// createOrderInMarket 指定市场下单（wallet 走 gRPC metadata，请求带 EIP-712 签名，
+// 服务端验签失败将拒绝；expireAt=0 永不过期）
+func createOrderInMarket(t *testing.T, ctx context.Context, cli tradesvrclient.TradeSvr,
+	key *ecdsa.PrivateKey, orderId, market, side, price, amount string, nonce uint64) {
 	t.Helper()
 	wallet := walletOfKey(key)
 	params := tradesig.OrderParams{
 		OrderID:   orderId,
 		Wallet:    wallet,
-		Market:    testMarket,
+		Market:    market,
 		Side:      side,
 		OrderType: "limit",
 		Price:     price,
@@ -89,7 +96,7 @@ func createOrder(t *testing.T, ctx context.Context, cli tradesvrclient.TradeSvr,
 	rpcCtx := metadata.NewOutgoingContext(ctx, metadata.Pairs("wallet", wallet))
 	resp, err := cli.CreateOrder(rpcCtx, &tradesvrclient.CreateOrderRequest{
 		OrderId:   orderId,
-		Market:    testMarket,
+		Market:    market,
 		Side:      side,
 		Type:      "limit",
 		Price:     price,

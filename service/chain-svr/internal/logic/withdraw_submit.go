@@ -183,6 +183,24 @@ func (s *WithdrawSubmitter) submitOne(ctx context.Context, row *dao.Withdraw) {
 	opts.Context = ctx
 	tx, err := s.transactor.WithdrawByAdmin(&opts, user, tokenAddr, amount, withdrawId, expireAt, sig)
 	if err != nil {
+		// 契约性 revert：abigen 发送前 eth_estimateGas 先行执行，余额不足/签名
+		// 非法/单号已用等确定性 revert 在估算阶段即失败——交易不会广播，永远等
+		// 不到 receipt.Status==0 的终态分支，单据会卡死 SUBMITTING（资金冻结）。
+		// 此类 revert 与链上 revert 同为终态：MarkFailed + withdraw_failed 自动
+		// 解冻。网络类错误不含 "execution reverted"，仍走下方卡单兜底
+		if strings.Contains(err.Error(), "execution reverted") {
+			reason := "withdrawByAdmin estimate reverted: " + err.Error()
+			if len(reason) > 200 { // fail_reason 列 varchar(255)，留余量
+				reason = reason[:200]
+			}
+			logc.Errorf(ctx, "withdraw estimate reverted, withdrawId: %v, err: %v", row.WithdrawID, err)
+			if ferr := s.withdrawDAO.MarkFailed(ctx, row.WithdrawID, "", reason); ferr != nil {
+				logc.Errorf(ctx, "withdraw mark failed err: %v, withdrawId: %v", ferr, row.WithdrawID)
+				return
+			}
+			s.produceFailed(ctx, row, "", reason)
+			return
+		}
 		// 发送失败（交易可能未广播，也可能广播后网络中断，无法区分）：保持 SUBMITTING，
 		// 卡单告警兜底人工核对；不自动重置 PENDING 防重发双提
 		logc.Errorf(ctx, "withdraw tx send err: %v, withdrawId: %v", err, row.WithdrawID)

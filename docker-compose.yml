@@ -1,7 +1,7 @@
 services:
   kafka:
     image: apache/kafka:4.4.0
-    container_name: kafka
+    container_name: ex-kafka
     ports:
       # 宿主机访问入口（localhost:9092）
       - "9092:9092"
@@ -42,7 +42,7 @@ services:
 
   anvil:
     image: ghcr.io/foundry-rs/foundry:latest
-    container_name: anvil
+    container_name: ex-anvil
     ports:
       # anvil 默认 RPC 端口
       - "8545:8545"

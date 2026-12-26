@@ -488,7 +488,9 @@ func (s *BlockScanner) handleSettleLog(ctx context.Context, lg *types.Log) error
 		return nil
 	}
 	msg := mq.SettleDoneMessage{
-		BatchId:     common.Bytes2Hex(ev.BatchId[:]),
+		// 与 deriveBatchId / settle_batch_tab.batch_id 同规范形态（0x 前缀小写），
+		// 消费侧按此反查批次；无前缀会导致 FindByBatchId miss 消息被丢弃
+		BatchId:     common.Hash(ev.BatchId).Hex(),
 		Count:       ev.Count.Int64(),
 		TxHash:      lg.TxHash.String(),
 		BlockNumber: int64(lg.BlockNumber),

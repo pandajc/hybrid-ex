@@ -39,6 +39,9 @@ type OrderDAO interface {
 	// 游标取上一批最后一条即可顺序翻页；order_id 兜底同一毫秒批量的边界）
 	FindUpdatedSince(ctx context.Context, since time.Time,
 		cursor time.Time, cursorOrderID string, limit int) ([]*Order, error)
+	// FindRecentByWallet 指定钱包查询最近订单（created_at 降序，走
+	// idx_order_tab_wallet），供 dashboard「我的订单」展示；market 为空则不过滤
+	FindRecentByWallet(ctx context.Context, wallet, market string, limit int) ([]*Order, error)
 }
 
 type orderDAO struct {
@@ -148,4 +151,16 @@ func (d *orderDAO) FindUpdatedSince(ctx context.Context, since time.Time,
 		Limit(limit).
 		Find(&rows).Error
 	return rows, err
+}
+
+// FindRecentByWallet 指定钱包查询最近订单（created_at 降序）。wallet 入库时
+// 统一小写（下单 metadata 原样入库），大小写不敏感才不漏单
+func (d *orderDAO) FindRecentByWallet(ctx context.Context, wallet, market string, limit int) ([]*Order, error) {
+	lowerWallet := field.NewString("", "wallet").Lower()
+	stmt := d.q.OrderTab.WithContext(ctx).
+		Where(lowerWallet.Eq(strings.ToLower(wallet)))
+	if market != "" {
+		stmt = stmt.Where(d.q.OrderTab.Market.Eq(market))
+	}
+	return stmt.Order(d.q.OrderTab.CreatedAt.Desc()).Limit(limit).Find()
 }

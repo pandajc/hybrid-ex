@@ -13,3 +13,12 @@ TradeSvrRpc:
   Endpoints:
     - 127.0.0.1:8182
   NonBlock: true
+
+# 登录态 JWT 配置：EIP-191 钱包签名（POST /api/auth/login）换 JWT，
+# 受保护接口（/api/me/*、下单/撤单/提现）Authorization: Bearer 校验
+Auth:
+  AccessSecret: hybrid-ex-dev-secret-change-me
+  AccessExpire: 86400
+
+# 前端 dashboard 独立服务（web/dashboard），根路径重定向过去
+DashboardURL: http://localhost:5173

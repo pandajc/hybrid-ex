@@ -855,6 +855,793 @@ func (x *RecentSettlementsResp) GetSettlements() []*RecentSettlement {
 	return nil
 }
 
+// ListTokens 已注册 token 元数据列表（token_tab + NATIVE 内置零地址），
+// 供前端展示 token 名称/地址/精度与下单签名域参数
+type ListTokensReq struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListTokensReq) Reset() {
+	*x = ListTokensReq{}
+	mi := &file_trade_svr_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListTokensReq) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListTokensReq) ProtoMessage() {}
+
+func (x *ListTokensReq) ProtoReflect() protoreflect.Message {
+	mi := &file_trade_svr_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListTokensReq.ProtoReflect.Descriptor instead.
+func (*ListTokensReq) Descriptor() ([]byte, []int) {
+	return file_trade_svr_proto_rawDescGZIP(), []int{14}
+}
+
+type TokenInfo struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Symbol        string                 `protobuf:"bytes,1,opt,name=symbol,proto3" json:"symbol,omitempty"`      // 符号，如 TOKENA/TOKENB/NATIVE
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`          // 全名，如 TokenA
+	Address       string                 `protobuf:"bytes,3,opt,name=address,proto3" json:"address,omitempty"`    // 链上地址（小写 hex），原生 token 为零地址
+	Decimals      int32                  `protobuf:"varint,4,opt,name=decimals,proto3" json:"decimals,omitempty"` // 精度（人读单位换算 10^-decimals）
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TokenInfo) Reset() {
+	*x = TokenInfo{}
+	mi := &file_trade_svr_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TokenInfo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TokenInfo) ProtoMessage() {}
+
+func (x *TokenInfo) ProtoReflect() protoreflect.Message {
+	mi := &file_trade_svr_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TokenInfo.ProtoReflect.Descriptor instead.
+func (*TokenInfo) Descriptor() ([]byte, []int) {
+	return file_trade_svr_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *TokenInfo) GetSymbol() string {
+	if x != nil {
+		return x.Symbol
+	}
+	return ""
+}
+
+func (x *TokenInfo) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *TokenInfo) GetAddress() string {
+	if x != nil {
+		return x.Address
+	}
+	return ""
+}
+
+func (x *TokenInfo) GetDecimals() int32 {
+	if x != nil {
+		return x.Decimals
+	}
+	return 0
+}
+
+type ListTokensResp struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Tokens []*TokenInfo           `protobuf:"bytes,1,rep,name=tokens,proto3" json:"tokens,omitempty"`
+	// 下单 EIP-712 签名域参数（common/tradesig，域随 Vault 部署绑定），
+	// 前端签名与 trade-svr 验签两侧共用，避免硬编码
+	ChainId       int64  `protobuf:"varint,2,opt,name=chain_id,json=chainId,proto3" json:"chain_id,omitempty"`
+	VaultAddr     string `protobuf:"bytes,3,opt,name=vault_addr,json=vaultAddr,proto3" json:"vault_addr,omitempty"`
+	DomainName    string `protobuf:"bytes,4,opt,name=domain_name,json=domainName,proto3" json:"domain_name,omitempty"`
+	DomainVersion string `protobuf:"bytes,5,opt,name=domain_version,json=domainVersion,proto3" json:"domain_version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListTokensResp) Reset() {
+	*x = ListTokensResp{}
+	mi := &file_trade_svr_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListTokensResp) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListTokensResp) ProtoMessage() {}
+
+func (x *ListTokensResp) ProtoReflect() protoreflect.Message {
+	mi := &file_trade_svr_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListTokensResp.ProtoReflect.Descriptor instead.
+func (*ListTokensResp) Descriptor() ([]byte, []int) {
+	return file_trade_svr_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *ListTokensResp) GetTokens() []*TokenInfo {
+	if x != nil {
+		return x.Tokens
+	}
+	return nil
+}
+
+func (x *ListTokensResp) GetChainId() int64 {
+	if x != nil {
+		return x.ChainId
+	}
+	return 0
+}
+
+func (x *ListTokensResp) GetVaultAddr() string {
+	if x != nil {
+		return x.VaultAddr
+	}
+	return ""
+}
+
+func (x *ListTokensResp) GetDomainName() string {
+	if x != nil {
+		return x.DomainName
+	}
+	return ""
+}
+
+func (x *ListTokensResp) GetDomainVersion() string {
+	if x != nil {
+		return x.DomainVersion
+	}
+	return ""
+}
+
+// GetBalances 用户各 token 余额（Redis ex:bal:{wallet}:{token} hash 的四字段，
+// 人读十进制串，无记录的 token 返回全 0）；wallet 从 gRPC metadata 获取，
+// 网关侧由登录态（JWT）写入
+type GetBalancesReq struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetBalancesReq) Reset() {
+	*x = GetBalancesReq{}
+	mi := &file_trade_svr_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetBalancesReq) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetBalancesReq) ProtoMessage() {}
+
+func (x *GetBalancesReq) ProtoReflect() protoreflect.Message {
+	mi := &file_trade_svr_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetBalancesReq.ProtoReflect.Descriptor instead.
+func (*GetBalancesReq) Descriptor() ([]byte, []int) {
+	return file_trade_svr_proto_rawDescGZIP(), []int{17}
+}
+
+type BalanceInfo struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Token            string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`                                               // token 符号
+	SettledAvailable string                 `protobuf:"bytes,2,opt,name=settled_available,json=settledAvailable,proto3" json:"settled_available,omitempty"` // 已结算可用
+	SettledFrozen    string                 `protobuf:"bytes,3,opt,name=settled_frozen,json=settledFrozen,proto3" json:"settled_frozen,omitempty"`          // 已结算冻结（挂单占用）
+	PendingAvailable string                 `protobuf:"bytes,4,opt,name=pending_available,json=pendingAvailable,proto3" json:"pending_available,omitempty"` // 待结算可用（清算入账未上链）
+	PendingFrozen    string                 `protobuf:"bytes,5,opt,name=pending_frozen,json=pendingFrozen,proto3" json:"pending_frozen,omitempty"`          // 待结算冻结（挂单占用）
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *BalanceInfo) Reset() {
+	*x = BalanceInfo{}
+	mi := &file_trade_svr_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BalanceInfo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BalanceInfo) ProtoMessage() {}
+
+func (x *BalanceInfo) ProtoReflect() protoreflect.Message {
+	mi := &file_trade_svr_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BalanceInfo.ProtoReflect.Descriptor instead.
+func (*BalanceInfo) Descriptor() ([]byte, []int) {
+	return file_trade_svr_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *BalanceInfo) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+func (x *BalanceInfo) GetSettledAvailable() string {
+	if x != nil {
+		return x.SettledAvailable
+	}
+	return ""
+}
+
+func (x *BalanceInfo) GetSettledFrozen() string {
+	if x != nil {
+		return x.SettledFrozen
+	}
+	return ""
+}
+
+func (x *BalanceInfo) GetPendingAvailable() string {
+	if x != nil {
+		return x.PendingAvailable
+	}
+	return ""
+}
+
+func (x *BalanceInfo) GetPendingFrozen() string {
+	if x != nil {
+		return x.PendingFrozen
+	}
+	return ""
+}
+
+type GetBalancesResp struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Balances      []*BalanceInfo         `protobuf:"bytes,1,rep,name=balances,proto3" json:"balances,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetBalancesResp) Reset() {
+	*x = GetBalancesResp{}
+	mi := &file_trade_svr_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetBalancesResp) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetBalancesResp) ProtoMessage() {}
+
+func (x *GetBalancesResp) ProtoReflect() protoreflect.Message {
+	mi := &file_trade_svr_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetBalancesResp.ProtoReflect.Descriptor instead.
+func (*GetBalancesResp) Descriptor() ([]byte, []int) {
+	return file_trade_svr_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *GetBalancesResp) GetBalances() []*BalanceInfo {
+	if x != nil {
+		return x.Balances
+	}
+	return nil
+}
+
+// GetMyOrders 用户订单列表（order_tab 按 created_at 降序）；wallet 从
+// gRPC metadata 获取，market 为空则不过滤
+type MyOrdersReq struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Market        string                 `protobuf:"bytes,1,opt,name=market,proto3" json:"market,omitempty"`
+	Limit         int32                  `protobuf:"varint,2,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MyOrdersReq) Reset() {
+	*x = MyOrdersReq{}
+	mi := &file_trade_svr_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MyOrdersReq) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MyOrdersReq) ProtoMessage() {}
+
+func (x *MyOrdersReq) ProtoReflect() protoreflect.Message {
+	mi := &file_trade_svr_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MyOrdersReq.ProtoReflect.Descriptor instead.
+func (*MyOrdersReq) Descriptor() ([]byte, []int) {
+	return file_trade_svr_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *MyOrdersReq) GetMarket() string {
+	if x != nil {
+		return x.Market
+	}
+	return ""
+}
+
+func (x *MyOrdersReq) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+type MyOrder struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	OrderId       string                 `protobuf:"bytes,1,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
+	Market        string                 `protobuf:"bytes,2,opt,name=market,proto3" json:"market,omitempty"`
+	Side          int32                  `protobuf:"varint,3,opt,name=side,proto3" json:"side,omitempty"`    // 1 买 2 卖（consts.OrderSide）
+	Type          int32                  `protobuf:"varint,4,opt,name=type,proto3" json:"type,omitempty"`    // 1 限价 2 市价（consts.OrderType）
+	Price         string                 `protobuf:"bytes,5,opt,name=price,proto3" json:"price,omitempty"`   // 市价单为 "0"
+	Amount        string                 `protobuf:"bytes,6,opt,name=amount,proto3" json:"amount,omitempty"` // 原始数量
+	RemainAmount  string                 `protobuf:"bytes,7,opt,name=remain_amount,json=remainAmount,proto3" json:"remain_amount,omitempty"`
+	Status        string                 `protobuf:"bytes,8,opt,name=status,proto3" json:"status,omitempty"` // consts.OrderStatus，撮合结果回写
+	CreatedAtMs   int64                  `protobuf:"varint,9,opt,name=created_at_ms,json=createdAtMs,proto3" json:"created_at_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MyOrder) Reset() {
+	*x = MyOrder{}
+	mi := &file_trade_svr_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MyOrder) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MyOrder) ProtoMessage() {}
+
+func (x *MyOrder) ProtoReflect() protoreflect.Message {
+	mi := &file_trade_svr_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MyOrder.ProtoReflect.Descriptor instead.
+func (*MyOrder) Descriptor() ([]byte, []int) {
+	return file_trade_svr_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *MyOrder) GetOrderId() string {
+	if x != nil {
+		return x.OrderId
+	}
+	return ""
+}
+
+func (x *MyOrder) GetMarket() string {
+	if x != nil {
+		return x.Market
+	}
+	return ""
+}
+
+func (x *MyOrder) GetSide() int32 {
+	if x != nil {
+		return x.Side
+	}
+	return 0
+}
+
+func (x *MyOrder) GetType() int32 {
+	if x != nil {
+		return x.Type
+	}
+	return 0
+}
+
+func (x *MyOrder) GetPrice() string {
+	if x != nil {
+		return x.Price
+	}
+	return ""
+}
+
+func (x *MyOrder) GetAmount() string {
+	if x != nil {
+		return x.Amount
+	}
+	return ""
+}
+
+func (x *MyOrder) GetRemainAmount() string {
+	if x != nil {
+		return x.RemainAmount
+	}
+	return ""
+}
+
+func (x *MyOrder) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *MyOrder) GetCreatedAtMs() int64 {
+	if x != nil {
+		return x.CreatedAtMs
+	}
+	return 0
+}
+
+type MyOrdersResp struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Orders        []*MyOrder             `protobuf:"bytes,1,rep,name=orders,proto3" json:"orders,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MyOrdersResp) Reset() {
+	*x = MyOrdersResp{}
+	mi := &file_trade_svr_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MyOrdersResp) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MyOrdersResp) ProtoMessage() {}
+
+func (x *MyOrdersResp) ProtoReflect() protoreflect.Message {
+	mi := &file_trade_svr_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MyOrdersResp.ProtoReflect.Descriptor instead.
+func (*MyOrdersResp) Descriptor() ([]byte, []int) {
+	return file_trade_svr_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *MyOrdersResp) GetOrders() []*MyOrder {
+	if x != nil {
+		return x.Orders
+	}
+	return nil
+}
+
+// GetMyTrades 用户成交列表（trade_tab 按 taker/maker 维度合并，trade_time 降序）；
+// wallet 从 gRPC metadata 获取，market 为空则不过滤
+type MyTradesReq struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Market        string                 `protobuf:"bytes,1,opt,name=market,proto3" json:"market,omitempty"`
+	Limit         int32                  `protobuf:"varint,2,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MyTradesReq) Reset() {
+	*x = MyTradesReq{}
+	mi := &file_trade_svr_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MyTradesReq) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MyTradesReq) ProtoMessage() {}
+
+func (x *MyTradesReq) ProtoReflect() protoreflect.Message {
+	mi := &file_trade_svr_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MyTradesReq.ProtoReflect.Descriptor instead.
+func (*MyTradesReq) Descriptor() ([]byte, []int) {
+	return file_trade_svr_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *MyTradesReq) GetMarket() string {
+	if x != nil {
+		return x.Market
+	}
+	return ""
+}
+
+func (x *MyTradesReq) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+type MyTrade struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TradeId       int64                  `protobuf:"varint,1,opt,name=trade_id,json=tradeId,proto3" json:"trade_id,omitempty"`
+	Market        string                 `protobuf:"bytes,2,opt,name=market,proto3" json:"market,omitempty"`
+	TradeTimeMs   int64                  `protobuf:"varint,3,opt,name=trade_time_ms,json=tradeTimeMs,proto3" json:"trade_time_ms,omitempty"`
+	Price         string                 `protobuf:"bytes,4,opt,name=price,proto3" json:"price,omitempty"`
+	Amount        string                 `protobuf:"bytes,5,opt,name=amount,proto3" json:"amount,omitempty"`
+	QuoteAmount   string                 `protobuf:"bytes,6,opt,name=quote_amount,json=quoteAmount,proto3" json:"quote_amount,omitempty"`
+	Side          int32                  `protobuf:"varint,7,opt,name=side,proto3" json:"side,omitempty"`                                      // 我方方向：1 买 2 卖
+	Role          string                 `protobuf:"bytes,8,opt,name=role,proto3" json:"role,omitempty"`                                       // taker / maker（我方撮合角色）
+	OrderId       string                 `protobuf:"bytes,9,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`                  // 我方订单号
+	Fee           string                 `protobuf:"bytes,10,opt,name=fee,proto3" json:"fee,omitempty"`                                        // 我方手续费（我方收到 token 计价）
+	FeeToken      string                 `protobuf:"bytes,11,opt,name=fee_token,json=feeToken,proto3" json:"fee_token,omitempty"`              // 手续费 token 符号
+	ClearStatus   int32                  `protobuf:"varint,12,opt,name=clear_status,json=clearStatus,proto3" json:"clear_status,omitempty"`    // 1 清算中 2 清算完成 3 清算失败（consts.TradeClearStatus）
+	SettleStatus  int32                  `protobuf:"varint,13,opt,name=settle_status,json=settleStatus,proto3" json:"settle_status,omitempty"` // 0 未上链结算 1 已上链结算
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MyTrade) Reset() {
+	*x = MyTrade{}
+	mi := &file_trade_svr_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MyTrade) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MyTrade) ProtoMessage() {}
+
+func (x *MyTrade) ProtoReflect() protoreflect.Message {
+	mi := &file_trade_svr_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MyTrade.ProtoReflect.Descriptor instead.
+func (*MyTrade) Descriptor() ([]byte, []int) {
+	return file_trade_svr_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *MyTrade) GetTradeId() int64 {
+	if x != nil {
+		return x.TradeId
+	}
+	return 0
+}
+
+func (x *MyTrade) GetMarket() string {
+	if x != nil {
+		return x.Market
+	}
+	return ""
+}
+
+func (x *MyTrade) GetTradeTimeMs() int64 {
+	if x != nil {
+		return x.TradeTimeMs
+	}
+	return 0
+}
+
+func (x *MyTrade) GetPrice() string {
+	if x != nil {
+		return x.Price
+	}
+	return ""
+}
+
+func (x *MyTrade) GetAmount() string {
+	if x != nil {
+		return x.Amount
+	}
+	return ""
+}
+
+func (x *MyTrade) GetQuoteAmount() string {
+	if x != nil {
+		return x.QuoteAmount
+	}
+	return ""
+}
+
+func (x *MyTrade) GetSide() int32 {
+	if x != nil {
+		return x.Side
+	}
+	return 0
+}
+
+func (x *MyTrade) GetRole() string {
+	if x != nil {
+		return x.Role
+	}
+	return ""
+}
+
+func (x *MyTrade) GetOrderId() string {
+	if x != nil {
+		return x.OrderId
+	}
+	return ""
+}
+
+func (x *MyTrade) GetFee() string {
+	if x != nil {
+		return x.Fee
+	}
+	return ""
+}
+
+func (x *MyTrade) GetFeeToken() string {
+	if x != nil {
+		return x.FeeToken
+	}
+	return ""
+}
+
+func (x *MyTrade) GetClearStatus() int32 {
+	if x != nil {
+		return x.ClearStatus
+	}
+	return 0
+}
+
+func (x *MyTrade) GetSettleStatus() int32 {
+	if x != nil {
+		return x.SettleStatus
+	}
+	return 0
+}
+
+type MyTradesResp struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Trades        []*MyTrade             `protobuf:"bytes,1,rep,name=trades,proto3" json:"trades,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MyTradesResp) Reset() {
+	*x = MyTradesResp{}
+	mi := &file_trade_svr_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MyTradesResp) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MyTradesResp) ProtoMessage() {}
+
+func (x *MyTradesResp) ProtoReflect() protoreflect.Message {
+	mi := &file_trade_svr_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MyTradesResp.ProtoReflect.Descriptor instead.
+func (*MyTradesResp) Descriptor() ([]byte, []int) {
+	return file_trade_svr_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *MyTradesResp) GetTrades() []*MyTrade {
+	if x != nil {
+		return x.Trades
+	}
+	return nil
+}
+
 var File_trade_svr_proto protoreflect.FileDescriptor
 
 const file_trade_svr_proto_rawDesc = "" +
@@ -915,14 +1702,77 @@ const file_trade_svr_proto_rawDesc = "" +
 	"\x0fsettled_time_ms\x18\x02 \x01(\x03R\rsettledTimeMs\x12\x17\n" +
 	"\atx_hash\x18\x03 \x01(\tR\x06txHash\"V\n" +
 	"\x15RecentSettlementsResp\x12=\n" +
-	"\vsettlements\x18\x01 \x03(\v2\x1b.trade_svr.RecentSettlementR\vsettlements2\xc4\x03\n" +
+	"\vsettlements\x18\x01 \x03(\v2\x1b.trade_svr.RecentSettlementR\vsettlements\"\x0f\n" +
+	"\rListTokensReq\"m\n" +
+	"\tTokenInfo\x12\x16\n" +
+	"\x06symbol\x18\x01 \x01(\tR\x06symbol\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
+	"\aaddress\x18\x03 \x01(\tR\aaddress\x12\x1a\n" +
+	"\bdecimals\x18\x04 \x01(\x05R\bdecimals\"\xc0\x01\n" +
+	"\x0eListTokensResp\x12,\n" +
+	"\x06tokens\x18\x01 \x03(\v2\x14.trade_svr.TokenInfoR\x06tokens\x12\x19\n" +
+	"\bchain_id\x18\x02 \x01(\x03R\achainId\x12\x1d\n" +
+	"\n" +
+	"vault_addr\x18\x03 \x01(\tR\tvaultAddr\x12\x1f\n" +
+	"\vdomain_name\x18\x04 \x01(\tR\n" +
+	"domainName\x12%\n" +
+	"\x0edomain_version\x18\x05 \x01(\tR\rdomainVersion\"\x10\n" +
+	"\x0eGetBalancesReq\"\xcb\x01\n" +
+	"\vBalanceInfo\x12\x14\n" +
+	"\x05token\x18\x01 \x01(\tR\x05token\x12+\n" +
+	"\x11settled_available\x18\x02 \x01(\tR\x10settledAvailable\x12%\n" +
+	"\x0esettled_frozen\x18\x03 \x01(\tR\rsettledFrozen\x12+\n" +
+	"\x11pending_available\x18\x04 \x01(\tR\x10pendingAvailable\x12%\n" +
+	"\x0epending_frozen\x18\x05 \x01(\tR\rpendingFrozen\"E\n" +
+	"\x0fGetBalancesResp\x122\n" +
+	"\bbalances\x18\x01 \x03(\v2\x16.trade_svr.BalanceInfoR\bbalances\";\n" +
+	"\vMyOrdersReq\x12\x16\n" +
+	"\x06market\x18\x01 \x01(\tR\x06market\x12\x14\n" +
+	"\x05limit\x18\x02 \x01(\x05R\x05limit\"\xf3\x01\n" +
+	"\aMyOrder\x12\x19\n" +
+	"\border_id\x18\x01 \x01(\tR\aorderId\x12\x16\n" +
+	"\x06market\x18\x02 \x01(\tR\x06market\x12\x12\n" +
+	"\x04side\x18\x03 \x01(\x05R\x04side\x12\x12\n" +
+	"\x04type\x18\x04 \x01(\x05R\x04type\x12\x14\n" +
+	"\x05price\x18\x05 \x01(\tR\x05price\x12\x16\n" +
+	"\x06amount\x18\x06 \x01(\tR\x06amount\x12#\n" +
+	"\rremain_amount\x18\a \x01(\tR\fremainAmount\x12\x16\n" +
+	"\x06status\x18\b \x01(\tR\x06status\x12\"\n" +
+	"\rcreated_at_ms\x18\t \x01(\x03R\vcreatedAtMs\":\n" +
+	"\fMyOrdersResp\x12*\n" +
+	"\x06orders\x18\x01 \x03(\v2\x12.trade_svr.MyOrderR\x06orders\";\n" +
+	"\vMyTradesReq\x12\x16\n" +
+	"\x06market\x18\x01 \x01(\tR\x06market\x12\x14\n" +
+	"\x05limit\x18\x02 \x01(\x05R\x05limit\"\xeb\x02\n" +
+	"\aMyTrade\x12\x19\n" +
+	"\btrade_id\x18\x01 \x01(\x03R\atradeId\x12\x16\n" +
+	"\x06market\x18\x02 \x01(\tR\x06market\x12\"\n" +
+	"\rtrade_time_ms\x18\x03 \x01(\x03R\vtradeTimeMs\x12\x14\n" +
+	"\x05price\x18\x04 \x01(\tR\x05price\x12\x16\n" +
+	"\x06amount\x18\x05 \x01(\tR\x06amount\x12!\n" +
+	"\fquote_amount\x18\x06 \x01(\tR\vquoteAmount\x12\x12\n" +
+	"\x04side\x18\a \x01(\x05R\x04side\x12\x12\n" +
+	"\x04role\x18\b \x01(\tR\x04role\x12\x19\n" +
+	"\border_id\x18\t \x01(\tR\aorderId\x12\x10\n" +
+	"\x03fee\x18\n" +
+	" \x01(\tR\x03fee\x12\x1b\n" +
+	"\tfee_token\x18\v \x01(\tR\bfeeToken\x12!\n" +
+	"\fclear_status\x18\f \x01(\x05R\vclearStatus\x12#\n" +
+	"\rsettle_status\x18\r \x01(\x05R\fsettleStatus\":\n" +
+	"\fMyTradesResp\x12*\n" +
+	"\x06trades\x18\x01 \x03(\v2\x12.trade_svr.MyTradeR\x06trades2\xcd\x05\n" +
 	"\tTrade_svr\x12/\n" +
 	"\x04Ping\x12\x12.trade_svr.Request\x1a\x13.trade_svr.Response\x12L\n" +
 	"\vCreateOrder\x12\x1d.trade_svr.CreateOrderRequest\x1a\x1e.trade_svr.CreateOrderResponse\x12L\n" +
 	"\vCancelOrder\x12\x1d.trade_svr.CancelOrderRequest\x1a\x1e.trade_svr.CancelOrderResponse\x12C\n" +
 	"\bWithdraw\x12\x1a.trade_svr.WithdrawRequest\x1a\x1b.trade_svr.WithdrawResponse\x12J\n" +
 	"\x0fGetRecentTrades\x12\x1a.trade_svr.RecentTradesReq\x1a\x1b.trade_svr.RecentTradesResp\x12Y\n" +
-	"\x14GetRecentSettlements\x12\x1f.trade_svr.RecentSettlementsReq\x1a .trade_svr.RecentSettlementsRespB\rZ\v./trade_svrb\x06proto3"
+	"\x14GetRecentSettlements\x12\x1f.trade_svr.RecentSettlementsReq\x1a .trade_svr.RecentSettlementsResp\x12A\n" +
+	"\n" +
+	"ListTokens\x12\x18.trade_svr.ListTokensReq\x1a\x19.trade_svr.ListTokensResp\x12D\n" +
+	"\vGetBalances\x12\x19.trade_svr.GetBalancesReq\x1a\x1a.trade_svr.GetBalancesResp\x12>\n" +
+	"\vGetMyOrders\x12\x16.trade_svr.MyOrdersReq\x1a\x17.trade_svr.MyOrdersResp\x12>\n" +
+	"\vGetMyTrades\x12\x16.trade_svr.MyTradesReq\x1a\x17.trade_svr.MyTradesRespB\rZ\v./trade_svrb\x06proto3"
 
 var (
 	file_trade_svr_proto_rawDescOnce sync.Once
@@ -936,7 +1786,7 @@ func file_trade_svr_proto_rawDescGZIP() []byte {
 	return file_trade_svr_proto_rawDescData
 }
 
-var file_trade_svr_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+var file_trade_svr_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
 var file_trade_svr_proto_goTypes = []any{
 	(*Request)(nil),               // 0: trade_svr.Request
 	(*Response)(nil),              // 1: trade_svr.Response
@@ -952,27 +1802,51 @@ var file_trade_svr_proto_goTypes = []any{
 	(*RecentSettlementsReq)(nil),  // 11: trade_svr.RecentSettlementsReq
 	(*RecentSettlement)(nil),      // 12: trade_svr.RecentSettlement
 	(*RecentSettlementsResp)(nil), // 13: trade_svr.RecentSettlementsResp
+	(*ListTokensReq)(nil),         // 14: trade_svr.ListTokensReq
+	(*TokenInfo)(nil),             // 15: trade_svr.TokenInfo
+	(*ListTokensResp)(nil),        // 16: trade_svr.ListTokensResp
+	(*GetBalancesReq)(nil),        // 17: trade_svr.GetBalancesReq
+	(*BalanceInfo)(nil),           // 18: trade_svr.BalanceInfo
+	(*GetBalancesResp)(nil),       // 19: trade_svr.GetBalancesResp
+	(*MyOrdersReq)(nil),           // 20: trade_svr.MyOrdersReq
+	(*MyOrder)(nil),               // 21: trade_svr.MyOrder
+	(*MyOrdersResp)(nil),          // 22: trade_svr.MyOrdersResp
+	(*MyTradesReq)(nil),           // 23: trade_svr.MyTradesReq
+	(*MyTrade)(nil),               // 24: trade_svr.MyTrade
+	(*MyTradesResp)(nil),          // 25: trade_svr.MyTradesResp
 }
 var file_trade_svr_proto_depIdxs = []int32{
 	9,  // 0: trade_svr.RecentTradesResp.trades:type_name -> trade_svr.RecentTrade
 	12, // 1: trade_svr.RecentSettlementsResp.settlements:type_name -> trade_svr.RecentSettlement
-	0,  // 2: trade_svr.Trade_svr.Ping:input_type -> trade_svr.Request
-	2,  // 3: trade_svr.Trade_svr.CreateOrder:input_type -> trade_svr.CreateOrderRequest
-	4,  // 4: trade_svr.Trade_svr.CancelOrder:input_type -> trade_svr.CancelOrderRequest
-	6,  // 5: trade_svr.Trade_svr.Withdraw:input_type -> trade_svr.WithdrawRequest
-	8,  // 6: trade_svr.Trade_svr.GetRecentTrades:input_type -> trade_svr.RecentTradesReq
-	11, // 7: trade_svr.Trade_svr.GetRecentSettlements:input_type -> trade_svr.RecentSettlementsReq
-	1,  // 8: trade_svr.Trade_svr.Ping:output_type -> trade_svr.Response
-	3,  // 9: trade_svr.Trade_svr.CreateOrder:output_type -> trade_svr.CreateOrderResponse
-	5,  // 10: trade_svr.Trade_svr.CancelOrder:output_type -> trade_svr.CancelOrderResponse
-	7,  // 11: trade_svr.Trade_svr.Withdraw:output_type -> trade_svr.WithdrawResponse
-	10, // 12: trade_svr.Trade_svr.GetRecentTrades:output_type -> trade_svr.RecentTradesResp
-	13, // 13: trade_svr.Trade_svr.GetRecentSettlements:output_type -> trade_svr.RecentSettlementsResp
-	8,  // [8:14] is the sub-list for method output_type
-	2,  // [2:8] is the sub-list for method input_type
-	2,  // [2:2] is the sub-list for extension type_name
-	2,  // [2:2] is the sub-list for extension extendee
-	0,  // [0:2] is the sub-list for field type_name
+	15, // 2: trade_svr.ListTokensResp.tokens:type_name -> trade_svr.TokenInfo
+	18, // 3: trade_svr.GetBalancesResp.balances:type_name -> trade_svr.BalanceInfo
+	21, // 4: trade_svr.MyOrdersResp.orders:type_name -> trade_svr.MyOrder
+	24, // 5: trade_svr.MyTradesResp.trades:type_name -> trade_svr.MyTrade
+	0,  // 6: trade_svr.Trade_svr.Ping:input_type -> trade_svr.Request
+	2,  // 7: trade_svr.Trade_svr.CreateOrder:input_type -> trade_svr.CreateOrderRequest
+	4,  // 8: trade_svr.Trade_svr.CancelOrder:input_type -> trade_svr.CancelOrderRequest
+	6,  // 9: trade_svr.Trade_svr.Withdraw:input_type -> trade_svr.WithdrawRequest
+	8,  // 10: trade_svr.Trade_svr.GetRecentTrades:input_type -> trade_svr.RecentTradesReq
+	11, // 11: trade_svr.Trade_svr.GetRecentSettlements:input_type -> trade_svr.RecentSettlementsReq
+	14, // 12: trade_svr.Trade_svr.ListTokens:input_type -> trade_svr.ListTokensReq
+	17, // 13: trade_svr.Trade_svr.GetBalances:input_type -> trade_svr.GetBalancesReq
+	20, // 14: trade_svr.Trade_svr.GetMyOrders:input_type -> trade_svr.MyOrdersReq
+	23, // 15: trade_svr.Trade_svr.GetMyTrades:input_type -> trade_svr.MyTradesReq
+	1,  // 16: trade_svr.Trade_svr.Ping:output_type -> trade_svr.Response
+	3,  // 17: trade_svr.Trade_svr.CreateOrder:output_type -> trade_svr.CreateOrderResponse
+	5,  // 18: trade_svr.Trade_svr.CancelOrder:output_type -> trade_svr.CancelOrderResponse
+	7,  // 19: trade_svr.Trade_svr.Withdraw:output_type -> trade_svr.WithdrawResponse
+	10, // 20: trade_svr.Trade_svr.GetRecentTrades:output_type -> trade_svr.RecentTradesResp
+	13, // 21: trade_svr.Trade_svr.GetRecentSettlements:output_type -> trade_svr.RecentSettlementsResp
+	16, // 22: trade_svr.Trade_svr.ListTokens:output_type -> trade_svr.ListTokensResp
+	19, // 23: trade_svr.Trade_svr.GetBalances:output_type -> trade_svr.GetBalancesResp
+	22, // 24: trade_svr.Trade_svr.GetMyOrders:output_type -> trade_svr.MyOrdersResp
+	25, // 25: trade_svr.Trade_svr.GetMyTrades:output_type -> trade_svr.MyTradesResp
+	16, // [16:26] is the sub-list for method output_type
+	6,  // [6:16] is the sub-list for method input_type
+	6,  // [6:6] is the sub-list for extension type_name
+	6,  // [6:6] is the sub-list for extension extendee
+	0,  // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_trade_svr_proto_init() }
@@ -986,7 +1860,7 @@ func file_trade_svr_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_trade_svr_proto_rawDesc), len(file_trade_svr_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   14,
+			NumMessages:   26,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

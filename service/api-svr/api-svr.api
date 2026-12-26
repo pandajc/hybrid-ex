@@ -141,8 +141,19 @@ service apisvr {
 
 	@handler CancelOrderHandler
 	post /api/order/cancel (CancelOrderReq) returns (OrderResp)
-
-	@handler IndexHandler
-	get /
 }
+
+// 注意（2026-12-26）：原 IndexHandler（内嵌单页可视化）已迁出为独立前端
+// 服务 web/dashboard，根路径在 apisvr.go 重定向 DashboardURL。
+// 以下路由为手工登记（handler/extraroutes.go + types/extra_types.go），
+// 不进本 api 文件（避免 goctl 整库重新生成覆盖手写 handler）：
+//
+//	post /api/auth/challenge   登录挑战（EIP-191 签名对象下发）
+//	post /api/auth/login       登录验签换 JWT
+//	get  /api/tokens           token 元数据 + EIP-712 签名域参数
+//	get  /api/me/balances      登录用户四字段余额（JWT）
+//	get  /api/me/orders        登录用户订单列表（JWT）
+//	get  /api/me/trades        登录用户成交列表（JWT）
+//
+// 下单/撤单/提现已改用 JWT 登录态取钱包地址，wallet header 不再被信任。
 

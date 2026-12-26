@@ -8,6 +8,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"hybrid-ex/common/tradesig"
@@ -51,7 +52,9 @@ func NewSigVerifyInterceptor(svcCtx *svc.ServiceContext) grpc.UnaryServerInterce
 	}
 }
 
-// verifyCreateOrderSig 验证下单签名：恢复地址 == metadata wallet 且未过期
+// verifyCreateOrderSig 验证下单签名：恢复地址 == metadata wallet 且未过期。
+// 入参非法（价格/数量解析失败等，tradesig.ParamError）返回 InvalidArgument，
+// 与签名本身不符（Unauthenticated）区分——网关侧据此映射参数错误码
 func verifyCreateOrderSig(ctx context.Context, signer *tradesig.Signer, in *trade_svr.CreateOrderRequest) error {
 	wallet, err := logic.WalletFromContext(ctx)
 	if err != nil {
@@ -69,6 +72,12 @@ func verifyCreateOrderSig(ctx context.Context, signer *tradesig.Signer, in *trad
 		ExpireAt:  in.ExpireAt,
 	}, in.Signature, time.Now())
 	if err != nil {
+		var perr *tradesig.ParamError
+		if errors.As(err, &perr) {
+			logc.Infof(ctx, "create order params invalid, wallet: %v, orderId: %v, err: %v",
+				wallet, in.OrderId, err)
+			return status.Error(codes.InvalidArgument, perr.Msg)
+		}
 		logc.Errorf(ctx, "create order signature verify failed, wallet: %v, orderId: %v, err: %v",
 			wallet, in.OrderId, err)
 		return status.Error(codes.Unauthenticated, "invalid signature: "+err.Error())
@@ -87,6 +96,12 @@ func verifyCancelOrderSig(ctx context.Context, signer *tradesig.Signer, in *trad
 		OrderID: in.OrderId,
 	}, in.Signature)
 	if err != nil {
+		var perr *tradesig.ParamError
+		if errors.As(err, &perr) {
+			logc.Infof(ctx, "cancel order params invalid, wallet: %v, orderId: %v, err: %v",
+				wallet, in.OrderId, err)
+			return status.Error(codes.InvalidArgument, perr.Msg)
+		}
 		logc.Errorf(ctx, "cancel order signature verify failed, wallet: %v, orderId: %v, err: %v",
 			wallet, in.OrderId, err)
 		return status.Error(codes.Unauthenticated, "invalid signature: "+err.Error())

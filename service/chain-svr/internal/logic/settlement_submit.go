@@ -45,6 +45,20 @@ func (s *SettlementScanner) submitBatch(ctx context.Context, batchId string, lis
 			logc.Errorf(ctx, "settlement build batch err: %v, batchId: %v", err, batchId)
 			return
 		}
+		// 模拟前先签名：合约 batchSettle 第一步验 operator 签名，空签名会在模拟
+		// 阶段直接 ECDSAInvalidSignatureLength(0) revert，永远走不到余额校验。
+		// 每轮剥离重组后 buildBatch 重生成 Timestamp，必须重新签名
+		msg, err := settle.BatchMessage(batch.BatchId, batch.Trades, batch.Timestamp)
+		if err != nil {
+			logc.Errorf(ctx, "settlement batch message err: %v, batchId: %v", err, batchId)
+			return
+		}
+		sig, err := s.signer.Sign(msg)
+		if err != nil {
+			logc.Errorf(ctx, "settlement sign batch err: %v, batchId: %v", err, batchId)
+			return
+		}
+		batch.OperatorSig = sig
 		revertData, simErr := s.simulateBatch(ctx, batch)
 		if simErr != nil {
 			// 瞬时故障（网络/超时等）：保留待提交，下轮扫描重试
@@ -109,17 +123,7 @@ func (s *SettlementScanner) submitBatch(ctx context.Context, batchId string, lis
 		list = rest
 	}
 
-	msg, err := settle.BatchMessage(batch.BatchId, batch.Trades, batch.Timestamp)
-	if err != nil {
-		logc.Errorf(ctx, "settlement batch message err: %v, batchId: %v", err, batchId)
-		return
-	}
-	sig, err := s.signer.Sign(msg)
-	if err != nil {
-		logc.Errorf(ctx, "settlement sign batch err: %v, batchId: %v", err, batchId)
-		return
-	}
-	batch.OperatorSig = sig
+	// 签名已在模拟循环内完成（模拟必须带有效签名才能走到余额校验）
 	opts := *s.txOpts
 	opts.Context = ctx
 	tx, err := s.transactor.BatchSettle(&opts, batch)

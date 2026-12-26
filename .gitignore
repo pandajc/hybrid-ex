@@ -34,3 +34,11 @@ bin
 
 tmp/
 .*
+
+# 本地私钥配置（模板见 .env.example），不进版本库；模板必须入库
+.env
+!.env.example
+
+# dashboard 前端（web/dashboard）
+web/dashboard/node_modules/
+web/dashboard/dist/

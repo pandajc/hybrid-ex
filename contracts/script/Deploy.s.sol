@@ -14,17 +14,17 @@ import {TokenA, TokenB, TokenC, TokenD} from "../src/Token.sol";
 ///   OPERATOR_ADDR 结算签名 operator(缺省=部署私钥对应地址)
 ///   FEE_WALLET    手续费钱包(缺省=部署私钥对应地址)
 ///
-/// 本地: forge script script/Deploy.s.sol --broadcast --rpc-url http://127.0.0.1:8545
+/// 本地: cp .env.example contracts/.env 后 forge script script/Deploy.s.sol --broadcast --rpc-url http://127.0.0.1:8545
+///       （私钥从 contracts/.env 的 PRIVATE_KEY 读取,脚本不携带任何明文私钥）
 /// 链上: PRIVATE_KEY=0x.. OPERATOR_ADDR=0x.. FEE_WALLET=0x.. forge script script/Deploy.s.sol --broadcast --rpc-url $RPC
 contract Deploy is Script {
-    // anvil 默认账户 #0,与 Foundry 测试/本地开发一致
-    uint256 internal constant ANVIL_KEY_0 = 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80;
 
     Vault internal vault;
     Settle internal settle;
 
     function run() public {
-        uint256 deployerKey = uint256(vm.envOr("PRIVATE_KEY", ANVIL_KEY_0));
+        // 私钥必须由 .env（forge 自动加载 contracts/.env）或环境变量提供
+        uint256 deployerKey = vm.envUint("PRIVATE_KEY");
         address deployer = vm.addr(deployerKey);
         address operatorAddr = vm.envOr("OPERATOR_ADDR", deployer);
         address feeWallet = vm.envOr("FEE_WALLET", deployer);

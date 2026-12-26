@@ -4,9 +4,12 @@ import (
 	"crypto/ecdsa"
 	"encoding/hex"
 	"math/big"
+	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"hybrid-ex/common/envcfg"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -15,8 +18,10 @@ import (
 // ===== 测试数据专用前缀/常量 =====
 var (
 	// anvil 默认账户 #0/#2，与本地链开发环境一致
-	testKey0     = mustKey("ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80")
-	testKey1     = mustKey("5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a")
+	// 私钥不硬编码：从仓库根 .env 加载（向上查找，见 .env.example）；testKey1
+	// 取 anvil #2（.env 键 ANVIL_KEY_2），缺失时初始化即 panic 提示配置方法
+	testKey0     = mustEnvKey("ANVIL_KEY_0")
+	testKey1     = mustEnvKey("ANVIL_KEY_2")
 	testWallet0  = crypto.PubkeyToAddress(testKey0.PublicKey).Hex()
 	testWallet1  = crypto.PubkeyToAddress(testKey1.PublicKey).Hex()
 	testVault    = common.HexToAddress("0xDc64a140Aa3E981100a9becA4E685f962f0cF6C9").Hex()
@@ -26,11 +31,19 @@ var (
 	testNoExpire = int64(0)
 )
 
-// mustKey 测试私钥解析，错在编译期测试启动时立刻暴露
-func mustKey(hexStr string) *ecdsa.PrivateKey {
-	key, err := crypto.HexToECDSA(hexStr)
+// mustEnvKey 从 .env/环境变量读取测试私钥（anvil 默认账户，公开值无资金风险，
+// 但统一不硬编码进仓库）；缺失/非法在测试初始化时立刻 panic 暴露
+func mustEnvKey(name string) *ecdsa.PrivateKey {
+	if err := envcfg.Load(); err != nil {
+		panic("load .env: " + err.Error())
+	}
+	v := strings.TrimPrefix(os.Getenv(name), "0x")
+	if v == "" {
+		panic("missing " + name + " for tests: cp .env.example .env (see .env.example)")
+	}
+	key, err := crypto.HexToECDSA(v)
 	if err != nil {
-		panic("test private key invalid: " + err.Error())
+		panic("env " + name + " invalid private key: " + err.Error())
 	}
 	return key
 }

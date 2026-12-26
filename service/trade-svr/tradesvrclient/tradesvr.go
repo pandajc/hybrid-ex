@@ -26,6 +26,8 @@ type (
 	RecentTradesResp      = trade_svr.RecentTradesResp
 	Request               = trade_svr.Request
 	Response              = trade_svr.Response
+	WithdrawRequest       = trade_svr.WithdrawRequest
+	WithdrawResponse      = trade_svr.WithdrawResponse
 
 	TradeSvr interface {
 		Ping(ctx context.Context, in *Request, opts ...grpc.CallOption) (*Response, error)
@@ -34,6 +36,8 @@ type (
 		GetRecentTrades(ctx context.Context, in *RecentTradesReq, opts ...grpc.CallOption) (*RecentTradesResp, error)
 		// GetRecentSettlements 最近链上结算（上链未实现，当前由 trade-svr 生成 mock）
 		GetRecentSettlements(ctx context.Context, in *RecentSettlementsReq, opts ...grpc.CallOption) (*RecentSettlementsResp, error)
+		// Withdraw 常规提现（链下验签冻结 → 提交器上链 withdrawByAdmin → 事件确认终态）
+		Withdraw(ctx context.Context, in *WithdrawRequest, opts ...grpc.CallOption) (*WithdrawResponse, error)
 	}
 
 	defaultTradeSvr struct {
@@ -73,4 +77,10 @@ func (m *defaultTradeSvr) GetRecentTrades(ctx context.Context, in *RecentTradesR
 func (m *defaultTradeSvr) GetRecentSettlements(ctx context.Context, in *RecentSettlementsReq, opts ...grpc.CallOption) (*RecentSettlementsResp, error) {
 	client := trade_svr.NewTradeSvrClient(m.cli.Conn())
 	return client.GetRecentSettlements(ctx, in, opts...)
+}
+
+// Withdraw 常规提现（链下验签冻结 → 提交器上链 withdrawByAdmin → 事件确认终态）
+func (m *defaultTradeSvr) Withdraw(ctx context.Context, in *WithdrawRequest, opts ...grpc.CallOption) (*WithdrawResponse, error) {
+	client := trade_svr.NewTradeSvrClient(m.cli.Conn())
+	return client.Withdraw(ctx, in, opts...)
 }

@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS balance_flow_tab (
     flow_id      BIGSERIAL      NOT NULL,
     wallet       VARCHAR(64)    NOT NULL,
     token        VARCHAR(32)    NOT NULL,
-    biz_type     VARCHAR(16)    NOT NULL,
+    biz_type     VARCHAR(24)    NOT NULL,
     biz_no       VARCHAR(80)    NOT NULL,
     amount       NUMERIC(38,18) NOT NULL,
     tx_hash      VARCHAR(80)    NOT NULL DEFAULT '',
@@ -24,8 +24,10 @@ COMMENT ON TABLE balance_flow_tab IS '余额变动流水表：链上充值、下
 COMMENT ON COLUMN balance_flow_tab.flow_id IS '自增流水号';
 COMMENT ON COLUMN balance_flow_tab.wallet IS '钱包地址（手续费全局账户不记录）';
 COMMENT ON COLUMN balance_flow_tab.token IS 'token符号，如 TOKENA/TOKENB/NATIVE';
-COMMENT ON COLUMN balance_flow_tab.biz_type IS '流水类型：DEPOSIT 充值 / ORDER_FREEZE 下单冻结 / CLEAR_SELL 清算卖出 / CLEAR_BUY 清算买入（consts.BalanceFlowType）';
-COMMENT ON COLUMN balance_flow_tab.biz_no IS '幂等号：DEPOSIT=txHash:logIndex，ORDER_FREEZE=orderId，CLEAR=tradeId；(biz_type,biz_no) 唯一';
+-- 2026-12-26 ALTER：biz_type VARCHAR(16)→VARCHAR(24)，WITHDRAW_UNFREEZE（17 字符）超出 16
+-- 导致提现失败解冻流水插入失败、资金冻结无法自动解退（集成测试发现）
+COMMENT ON COLUMN balance_flow_tab.biz_type IS '流水类型：DEPOSIT 充值 / ORDER_FREEZE 下单冻结 / CLEAR_SELL 清算卖出 / CLEAR_BUY 清算买入 / WITHDRAW_FREEZE 提现冻结 / WITHDRAW 提现实扣 / WITHDRAW_UNFREEZE 提现失败解冻（consts.BalanceFlowType）';
+COMMENT ON COLUMN balance_flow_tab.biz_no IS '幂等号：DEPOSIT=txHash:logIndex，ORDER_FREEZE=orderId，CLEAR=tradeId，WITHDRAW*=withdrawId；(biz_type,biz_no) 唯一';
 COMMENT ON COLUMN balance_flow_tab.amount IS '带符号变动量：入账为正（充值/清算买入净额），available 减少为负（冻结/清算卖出冻结扣减）';
 COMMENT ON COLUMN balance_flow_tab.tx_hash IS '链上交易 hash（链上来源流水记录，内部来源为空串）';
 COMMENT ON COLUMN balance_flow_tab.block_number IS '链上区块高度（链上来源流水记录，内部来源为 0）';

@@ -25,6 +25,10 @@ const (
 	TradeSvr_Withdraw_FullMethodName             = "/trade_svr.Trade_svr/Withdraw"
 	TradeSvr_GetRecentTrades_FullMethodName      = "/trade_svr.Trade_svr/GetRecentTrades"
 	TradeSvr_GetRecentSettlements_FullMethodName = "/trade_svr.Trade_svr/GetRecentSettlements"
+	TradeSvr_ListTokens_FullMethodName           = "/trade_svr.Trade_svr/ListTokens"
+	TradeSvr_GetBalances_FullMethodName          = "/trade_svr.Trade_svr/GetBalances"
+	TradeSvr_GetMyOrders_FullMethodName          = "/trade_svr.Trade_svr/GetMyOrders"
+	TradeSvr_GetMyTrades_FullMethodName          = "/trade_svr.Trade_svr/GetMyTrades"
 )
 
 // TradeSvrClient is the client API for TradeSvr service.
@@ -41,6 +45,15 @@ type TradeSvrClient interface {
 	GetRecentTrades(ctx context.Context, in *RecentTradesReq, opts ...grpc.CallOption) (*RecentTradesResp, error)
 	// GetRecentSettlements 最近链上结算（settle_batch_tab 关联 trade_tab 真实数据）
 	GetRecentSettlements(ctx context.Context, in *RecentSettlementsReq, opts ...grpc.CallOption) (*RecentSettlementsResp, error)
+	// ListTokens 已注册 token 元数据（token_tab + NATIVE 内置）+ 签名域参数，
+	// 供前端 dashboard 展示 token 名称/地址与 EIP-712 下单签名
+	ListTokens(ctx context.Context, in *ListTokensReq, opts ...grpc.CallOption) (*ListTokensResp, error)
+	// GetBalances 用户各 token 余额（Redis 四字段），wallet 走 gRPC metadata
+	GetBalances(ctx context.Context, in *GetBalancesReq, opts ...grpc.CallOption) (*GetBalancesResp, error)
+	// GetMyOrders 用户订单列表（order_tab），wallet 走 gRPC metadata
+	GetMyOrders(ctx context.Context, in *MyOrdersReq, opts ...grpc.CallOption) (*MyOrdersResp, error)
+	// GetMyTrades 用户成交列表（trade_tab taker/maker 维度合并），wallet 走 gRPC metadata
+	GetMyTrades(ctx context.Context, in *MyTradesReq, opts ...grpc.CallOption) (*MyTradesResp, error)
 }
 
 type tradeSvrClient struct {
@@ -111,6 +124,46 @@ func (c *tradeSvrClient) GetRecentSettlements(ctx context.Context, in *RecentSet
 	return out, nil
 }
 
+func (c *tradeSvrClient) ListTokens(ctx context.Context, in *ListTokensReq, opts ...grpc.CallOption) (*ListTokensResp, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListTokensResp)
+	err := c.cc.Invoke(ctx, TradeSvr_ListTokens_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tradeSvrClient) GetBalances(ctx context.Context, in *GetBalancesReq, opts ...grpc.CallOption) (*GetBalancesResp, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetBalancesResp)
+	err := c.cc.Invoke(ctx, TradeSvr_GetBalances_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tradeSvrClient) GetMyOrders(ctx context.Context, in *MyOrdersReq, opts ...grpc.CallOption) (*MyOrdersResp, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MyOrdersResp)
+	err := c.cc.Invoke(ctx, TradeSvr_GetMyOrders_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tradeSvrClient) GetMyTrades(ctx context.Context, in *MyTradesReq, opts ...grpc.CallOption) (*MyTradesResp, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MyTradesResp)
+	err := c.cc.Invoke(ctx, TradeSvr_GetMyTrades_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // TradeSvrServer is the server API for TradeSvr service.
 // All implementations must embed UnimplementedTradeSvrServer
 // for forward compatibility.
@@ -125,6 +178,15 @@ type TradeSvrServer interface {
 	GetRecentTrades(context.Context, *RecentTradesReq) (*RecentTradesResp, error)
 	// GetRecentSettlements 最近链上结算（settle_batch_tab 关联 trade_tab 真实数据）
 	GetRecentSettlements(context.Context, *RecentSettlementsReq) (*RecentSettlementsResp, error)
+	// ListTokens 已注册 token 元数据（token_tab + NATIVE 内置）+ 签名域参数，
+	// 供前端 dashboard 展示 token 名称/地址与 EIP-712 下单签名
+	ListTokens(context.Context, *ListTokensReq) (*ListTokensResp, error)
+	// GetBalances 用户各 token 余额（Redis 四字段），wallet 走 gRPC metadata
+	GetBalances(context.Context, *GetBalancesReq) (*GetBalancesResp, error)
+	// GetMyOrders 用户订单列表（order_tab），wallet 走 gRPC metadata
+	GetMyOrders(context.Context, *MyOrdersReq) (*MyOrdersResp, error)
+	// GetMyTrades 用户成交列表（trade_tab taker/maker 维度合并），wallet 走 gRPC metadata
+	GetMyTrades(context.Context, *MyTradesReq) (*MyTradesResp, error)
 	mustEmbedUnimplementedTradeSvrServer()
 }
 
@@ -152,6 +214,18 @@ func (UnimplementedTradeSvrServer) GetRecentTrades(context.Context, *RecentTrade
 }
 func (UnimplementedTradeSvrServer) GetRecentSettlements(context.Context, *RecentSettlementsReq) (*RecentSettlementsResp, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetRecentSettlements not implemented")
+}
+func (UnimplementedTradeSvrServer) ListTokens(context.Context, *ListTokensReq) (*ListTokensResp, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListTokens not implemented")
+}
+func (UnimplementedTradeSvrServer) GetBalances(context.Context, *GetBalancesReq) (*GetBalancesResp, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetBalances not implemented")
+}
+func (UnimplementedTradeSvrServer) GetMyOrders(context.Context, *MyOrdersReq) (*MyOrdersResp, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetMyOrders not implemented")
+}
+func (UnimplementedTradeSvrServer) GetMyTrades(context.Context, *MyTradesReq) (*MyTradesResp, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetMyTrades not implemented")
 }
 func (UnimplementedTradeSvrServer) mustEmbedUnimplementedTradeSvrServer() {}
 func (UnimplementedTradeSvrServer) testEmbeddedByValue()                  {}
@@ -282,6 +356,78 @@ func _TradeSvr_GetRecentSettlements_Handler(srv interface{}, ctx context.Context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _TradeSvr_ListTokens_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListTokensReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeSvrServer).ListTokens(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TradeSvr_ListTokens_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeSvrServer).ListTokens(ctx, req.(*ListTokensReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TradeSvr_GetBalances_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetBalancesReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeSvrServer).GetBalances(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TradeSvr_GetBalances_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeSvrServer).GetBalances(ctx, req.(*GetBalancesReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TradeSvr_GetMyOrders_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MyOrdersReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeSvrServer).GetMyOrders(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TradeSvr_GetMyOrders_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeSvrServer).GetMyOrders(ctx, req.(*MyOrdersReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TradeSvr_GetMyTrades_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MyTradesReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeSvrServer).GetMyTrades(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TradeSvr_GetMyTrades_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeSvrServer).GetMyTrades(ctx, req.(*MyTradesReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // TradeSvr_ServiceDesc is the grpc.ServiceDesc for TradeSvr service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -312,6 +458,22 @@ var TradeSvr_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetRecentSettlements",
 			Handler:    _TradeSvr_GetRecentSettlements_Handler,
+		},
+		{
+			MethodName: "ListTokens",
+			Handler:    _TradeSvr_ListTokens_Handler,
+		},
+		{
+			MethodName: "GetBalances",
+			Handler:    _TradeSvr_GetBalances_Handler,
+		},
+		{
+			MethodName: "GetMyOrders",
+			Handler:    _TradeSvr_GetMyOrders_Handler,
+		},
+		{
+			MethodName: "GetMyTrades",
+			Handler:    _TradeSvr_GetMyTrades_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

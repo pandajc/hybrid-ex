@@ -8,7 +8,6 @@ import (
 	"hybrid-ex/common/dao/query"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // BlockScan 区块扫描游标记录（block_scan_tab），字段说明见 service/trade-svr/sql/balance_flow.sql
@@ -41,15 +40,14 @@ func (d *blockScanDAO) Find(ctx context.Context, name string) (*BlockScan, error
 
 func (d *blockScanDAO) Save(ctx context.Context, name string, blockNumber int64) error {
 	now := time.Now()
-	return d.q.BlockScanTab.WithContext(ctx).
-		Clauses(clause.OnConflict{
-			Columns: []clause.Column{{Name: "name"}},
-			DoUpdates: []clause.Assignment{
-				// 取较大值：多实例并发扫描/游标回退场景下不允许倒退
-				{Column: clause.Column{Name: "block_number"},
-					Value: gorm.Expr("GREATEST(block_scan_tab.block_number, EXCLUDED.block_number)")},
-				{Column: clause.Column{Name: "updated_at"}, Value: now},
-			},
-		}).
-		Create(&BlockScan{Name: name, BlockNumber: blockNumber, UpdatedAt: now})
+	// gorm v1.31 起 OnConflict assignment 禁用 gorm.Expr（安全限制），GREATEST 语义
+	// 改走原生 upsert：多实例并发扫描/游标回退场景下不允许倒退
+	return d.q.BlockScanTab.WithContext(ctx).UnderlyingDB().Exec(
+		`INSERT INTO block_scan_tab (name, block_number, updated_at)
+		 VALUES (?, ?, ?)
+		 ON CONFLICT (name) DO UPDATE SET
+		   block_number = GREATEST(block_scan_tab.block_number, EXCLUDED.block_number),
+		   updated_at = EXCLUDED.updated_at`,
+		name, blockNumber, now,
+	).Error
 }

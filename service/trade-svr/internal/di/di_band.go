@@ -45,7 +45,7 @@ func InitializeApp(ctx context.Context) (*app.App, error) {
 	orderDAO := kessoku.Bind[dao.OrderDAO](kessoku.Provide(dao.NewOrderDAO)).Fn()(db)
 	clearOpDAO := kessoku.Bind[dao.ClearOpDAO](kessoku.Provide(dao.NewClearOpDAO)).Fn()(db)
 	balanceFlowDAO := kessoku.Bind[dao.BalanceFlowDAO](kessoku.Provide(dao.NewBalanceFlowDAO)).Fn()(db)
-	tradeSvrServer := kessoku.Provide(server.NewTradeSvrServer).Fn()(serviceContext, tradeDAO, settleBatchDAO, tokenDAO)
+	tradeSvrServer := kessoku.Provide(server.NewTradeSvrServer).Fn()(serviceContext, tradeDAO, settleBatchDAO, tokenDAO, orderDAO)
 	var err3 error
 	outboxRelay, err3 := kessoku.Provide(logic.NewOutboxRelay).Fn()(serviceContext, orderDAO)
 	if err3 != nil {

@@ -15,15 +15,12 @@ import {TokenA, TokenB} from "../src/Token.sol";
 /// 前置： Deploy.s.sol 已部署（地址与下方常量一致，重部署后同步更新）；
 ///        operator = 部署者（anvil #0，Deploy.s.sol 缺省）
 contract SettleFeeProbe is Script {
-    // operator/deployer = anvil #0；maker/taker 用小整数合法私钥（无资金安全要求）
-    uint256 internal constant KEY0 = 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80;
-    uint256 internal constant KEY_MAKER = 3;
-    uint256 internal constant KEY_TAKER = 4;
+    // 私钥从 contracts/.env 读取（forge 自动加载），键见仓库根 .env.example
 
-    address constant VAULT_ADDR = 0x0B306BF915C4d645ff596e518fAf3F9669b97016;
-    address constant SETTLE_ADDR = 0x959922bE3CAee4b8Cd9a407cc3ac1C251C2007B1;
-    address constant TOKENA_ADDR = 0xB7f8BC63BbcaD18155201308C8f3540b07f84F5e;
-    address constant TOKENB_ADDR = 0xA51c1fc2f0D1a1b8494Ed1FE312d7C3a78Ed91C0;
+    address constant VAULT_ADDR = 0xDc64a140Aa3E981100a9becA4E685f962f0cF6C9;
+    address constant SETTLE_ADDR = 0x5FC8d32690cc91D4c39d9d3abcBD16989F875707;
+    address constant TOKENA_ADDR = 0x5FbDB2315678afecb367f032d93F642f64180aa3;
+    address constant TOKENB_ADDR = 0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512;
 
     uint256 internal constant BASE_AMOUNT = 1 ether;    // buy：taker -> maker
     uint256 internal constant QUOTE_AMOUNT = 100 ether; // buy：maker -> taker
@@ -38,15 +35,18 @@ contract SettleFeeProbe is Script {
         keccak256("SettlementBatch(bytes32 batchId,bytes32 tradesHash,uint256 timestamp)");
 
     function run() public {
-        address maker = vm.addr(KEY_MAKER);
-        address taker = vm.addr(KEY_TAKER);
+        uint256 key0 = vm.envUint("ANVIL_KEY_0");
+        uint256 keyMaker = vm.envUint("PROBE_MAKER_KEY");
+        uint256 keyTaker = vm.envUint("PROBE_TAKER_KEY");
+        address maker = vm.addr(keyMaker);
+        address taker = vm.addr(keyTaker);
         Vault vault = Vault(payable(VAULT_ADDR));
         Settle settle = Settle(SETTLE_ADDR);
         TokenA tokenA = TokenA(TOKENA_ADDR);
         TokenB tokenB = TokenB(TOKENB_ADDR);
 
         // 1. deployer(#0) 分发测试资金，并给 maker/taker 注 gas 费（非 anvil 预付账户）
-        vm.startBroadcast(KEY0);
+        vm.startBroadcast(key0);
         (bool okM,) = maker.call{value: 0.1 ether}("");
         require(okM, "fund maker gas");
         (bool okT,) = taker.call{value: 0.1 ether}("");
@@ -56,11 +56,11 @@ contract SettleFeeProbe is Script {
         vm.stopBroadcast();
 
         // 2. maker 充值 quote、taker 充值 base（各自 key 广播）
-        vm.startBroadcast(KEY_MAKER);
+        vm.startBroadcast(keyMaker);
         tokenB.approve(VAULT_ADDR, type(uint256).max);
         vault.deposit(TOKENB_ADDR, QUOTE_AMOUNT);
         vm.stopBroadcast();
-        vm.startBroadcast(KEY_TAKER);
+        vm.startBroadcast(keyTaker);
         tokenA.approve(VAULT_ADDR, type(uint256).max);
         vault.deposit(TOKENA_ADDR, 10 ether);
         vm.stopBroadcast();
@@ -88,7 +88,7 @@ contract SettleFeeProbe is Script {
         batch.operatorSig = _signBatch(batch);
 
         // 4. operator 提交上链
-        vm.startBroadcast(KEY0);
+        vm.startBroadcast(key0);
         settle.batchSettle(batch);
         vm.stopBroadcast();
 
@@ -107,6 +107,7 @@ contract SettleFeeProbe is Script {
     // _signBatch 按 Settle 合约的 EIP-712("Settle","1.0") 规则对 batch 签名
     // （anvil #0 私钥 = 部署时配置的 operator）
     function _signBatch(Settle.SettlementBatch memory b) internal view returns (bytes memory) {
+        uint256 key0 = vm.envUint("ANVIL_KEY_0");
         bytes32[] memory hs = new bytes32[](b.trades.length);
         for (uint256 i = 0; i < b.trades.length; i++) {
             Settle.Trade memory t = b.trades[i];
@@ -130,7 +131,7 @@ contract SettleFeeProbe is Script {
         );
         bytes32 structHash = keccak256(abi.encode(BATCH_TYPEHASH, b.batchId, tradesHash, b.timestamp));
         bytes32 digest = keccak256(abi.encodePacked("\x19\x01", domain, structHash));
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(KEY0, digest);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key0, digest);
         return abi.encodePacked(r, s, v);
     }
 }

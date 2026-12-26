@@ -31,7 +31,7 @@ contract SettleEip712Test is Test {
     uint256 constant TS = 1700000000;
     uint256 constant CHAIN_ID = 31337;
     address constant SETTLE_ADDR = 0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512;
-    uint256 constant OPERATOR_KEY = 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80;
+    // 私钥不硬编码：签名时从 contracts/.env 读取（forge 自动加载），键见 .env.example
     address constant OPERATOR_ADDR = 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266;
 
     function trades() internal pure returns (Trade[] memory) {
@@ -100,7 +100,7 @@ contract SettleEip712Test is Test {
     function testDigestFixture() public {
         bytes32 d = digest();
         assertEq(d, EXPECTED_DIGEST, "digest fixture changed, resync Go fixtures");
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(OPERATOR_KEY, d);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(vm.envUint("ANVIL_KEY_0"), d);
         assertEq(ecrecover(d, v, r, s), OPERATOR_ADDR, "recover mismatch");
         emit log_named_bytes32("digest", d);
         emit log_named_uint("sig_v", v);

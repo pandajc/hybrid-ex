@@ -17,7 +17,7 @@ contract VaultEip712Test is Test {
     uint256 constant AMOUNT = 1234500000000;
     bytes32 constant WITHDRAW_ID = 0x0000000000000000000000000000000000000000000000000000000000000064;
     uint256 constant EXPIRE_AT = 1800000000;
-    uint256 constant USER_KEY = 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80;
+    // 私钥不硬编码：签名时从 contracts/.env 读取（forge 自动加载），键见 .env.example
     address constant USER_ADDR = 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266;
 
     bytes32 constant WITHDRAW_TYPEHASH =
@@ -46,7 +46,7 @@ contract VaultEip712Test is Test {
     function testDigestFixture() public {
         bytes32 d = digest();
         assertEq(d, EXPECTED_DIGEST, "digest fixture changed, resync Go fixtures");
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(USER_KEY, d);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(vm.envUint("ANVIL_KEY_0"), d);
         assertEq(ecrecover(d, v, r, s), USER_ADDR, "recover mismatch");
         emit log_named_bytes32("digest", d);
         emit log_named_uint("sig_v", v);

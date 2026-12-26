@@ -4,6 +4,22 @@ Hybrid exchange：链下 matching engine（match-svr）+ 链上结算（trade-sv
 
 > Foundry 工具链的详细用法见 [contracts/README.md](contracts/README.md)。
 
+## 私钥配置（.env）
+
+项目不硬编码任何私钥，统一从 `.env` 读取（模板 `.env.example`，键均为 anvil 本地开发默认值）：
+
+```bash
+cp .env.example .env            # 仓库根：Go 服务（向上查找加载）与 Go 测试
+cp .env.example contracts/.env  # Foundry：forge script/test 自动加载所在目录 .env
+```
+
+- **Go 服务**（chain-svr）：yaml 中 `OperatorPrivateKey` 留空，启动时从环境变量
+  `OPERATOR_PRIVATE_KEY` 读取（`.env` 已注入则直接可用）；真实环境变量优先于
+  `.env`，部署系统注入覆盖即可，无需改文件；
+- **Foundry**：`Deploy.s.sol` 读 `PRIVATE_KEY`，测试/探测读 `ANVIL_KEY_0/1/2` 与
+  `PROBE_MAKER_KEY/PROBE_TAKER_KEY`（`vm.envUint`，缺变量即报错）；
+- `.env` 已 gitignore，严禁提交真实私钥。
+
 ## Contract ABI 与 Go 绑定生成
 
 Contract 改完后需要用 go-ethereum 的 abigen 重新生成 Go 绑定，流程如下。

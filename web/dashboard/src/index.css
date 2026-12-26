@@ -1,0 +1,41 @@
+@import '@rainbow-me/rainbowkit/styles.css';
+@import 'tailwindcss';
+
+/* 主题基色沿用旧页面深色盘（bg #0e1117 / panel #161b26） */
+@theme {
+  --color-hx-bg: #0e1117;
+  --color-hx-panel: #161b26;
+  --color-hx-border: #232a38;
+  --color-hx-text: #d8dee9;
+  --color-hx-dim: #8a93a5;
+  --color-hx-bid: #26a69a;
+  --color-hx-ask: #ef5350;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--color-hx-bg);
+  color: var(--color-hx-text);
+}
+
+/* 数字统一等宽展示，避免列内文本错位/重叠 */
+.num {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 固定表头：面板内滚动时表头钉在容器顶部。
+   border-separate 避免 collapse 模式下粘住表头时边框随内容滚走 */
+.sticky-head {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.sticky-head th {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: var(--color-hx-panel);
+  border-bottom: 1px solid var(--color-hx-border);
+}

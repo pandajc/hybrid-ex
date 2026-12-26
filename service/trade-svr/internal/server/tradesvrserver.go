@@ -19,16 +19,18 @@ type TradeSvrServer struct {
 	tradeDAO dao.TradeDAO
 	batchDAO dao.SettleBatchDAO
 	tokenDAO dao.TokenDAO
+	orderDAO dao.OrderDAO
 	trade_svr.UnimplementedTradeSvrServer
 }
 
 func NewTradeSvrServer(svcCtx *svc.ServiceContext, tradeDAO dao.TradeDAO,
-	batchDAO dao.SettleBatchDAO, tokenDAO dao.TokenDAO) *TradeSvrServer {
+	batchDAO dao.SettleBatchDAO, tokenDAO dao.TokenDAO, orderDAO dao.OrderDAO) *TradeSvrServer {
 	return &TradeSvrServer{
 		svcCtx:   svcCtx,
 		tradeDAO: tradeDAO,
 		batchDAO: batchDAO,
 		tokenDAO: tokenDAO,
+		orderDAO: orderDAO,
 	}
 }
 
@@ -64,4 +66,28 @@ func (s *TradeSvrServer) GetRecentTrades(ctx context.Context, in *trade_svr.Rece
 func (s *TradeSvrServer) GetRecentSettlements(ctx context.Context, in *trade_svr.RecentSettlementsReq) (*trade_svr.RecentSettlementsResp, error) {
 	l := logic.NewGetRecentSettlementsLogic(ctx, s.svcCtx, s.tradeDAO, s.batchDAO)
 	return l.GetRecentSettlements(in)
+}
+
+// ListTokens 已注册 token 元数据 + 下单签名域参数（dashboard 展示与前端签名）
+func (s *TradeSvrServer) ListTokens(ctx context.Context, in *trade_svr.ListTokensReq) (*trade_svr.ListTokensResp, error) {
+	l := logic.NewListTokensLogic(ctx, s.svcCtx, s.tokenDAO)
+	return l.ListTokens(in)
+}
+
+// GetBalances 用户各 token 余额（Redis 四字段），wallet 走 gRPC metadata
+func (s *TradeSvrServer) GetBalances(ctx context.Context, in *trade_svr.GetBalancesReq) (*trade_svr.GetBalancesResp, error) {
+	l := logic.NewGetBalancesLogic(ctx, s.svcCtx, s.tokenDAO)
+	return l.GetBalances(in)
+}
+
+// GetMyOrders 用户订单列表（order_tab），wallet 走 gRPC metadata
+func (s *TradeSvrServer) GetMyOrders(ctx context.Context, in *trade_svr.MyOrdersReq) (*trade_svr.MyOrdersResp, error) {
+	l := logic.NewGetMyOrdersLogic(ctx, s.svcCtx, s.orderDAO)
+	return l.GetMyOrders(in)
+}
+
+// GetMyTrades 用户成交列表（trade_tab taker/maker 维度合并），wallet 走 gRPC metadata
+func (s *TradeSvrServer) GetMyTrades(ctx context.Context, in *trade_svr.MyTradesReq) (*trade_svr.MyTradesResp, error) {
+	l := logic.NewGetMyTradesLogic(ctx, s.svcCtx, s.tradeDAO)
+	return l.GetMyTrades(in)
 }

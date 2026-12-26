@@ -15,10 +15,11 @@ import (
 	"google.golang.org/grpc/metadata"
 )
 
-// CtxKeyWallet wallet header 的 context key（handler 注入，logic 读取）
+// CtxKeyWallet 登录钱包地址的 context key（handler 从 JWT 登录态注入，
+// logic 读取后以 gRPC metadata 透传 trade-svr）
 type CtxKeyWallet struct{}
 
-// WalletFromCtx handler 注入的 wallet header
+// WalletFromCtx handler 注入的登录钱包地址（JWT claims.address）
 func WalletFromCtx(ctx context.Context) (string, bool) {
 	v, ok := ctx.Value(CtxKeyWallet{}).(string)
 	return v, ok && v != ""

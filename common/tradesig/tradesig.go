@@ -247,19 +247,19 @@ func CheckExpire(expireAt int64, now time.Time) error {
 func (p *OrderParams) message() (apitypes.TypedDataMessage, error) {
 	if p.OrderID == "" || p.Wallet == "" || p.Market == "" || p.Side == "" ||
 		p.OrderType == "" || p.Amount == "" {
-		return nil, fmt.Errorf("order params missing required fields: %+v", p)
+		return nil, &ParamError{Msg: fmt.Sprintf("order params missing required fields: %+v", p)}
 	}
 	wallet, err := normalizeWallet(p.Wallet)
 	if err != nil {
-		return nil, err
+		return nil, &ParamError{Msg: err.Error()}
 	}
 	if p.Price != "" {
 		if _, err = decimal.NewFromString(p.Price); err != nil {
-			return nil, fmt.Errorf("invalid price %q: %v", p.Price, err)
+			return nil, &ParamError{Msg: fmt.Sprintf("invalid price %q: %v", p.Price, err)}
 		}
 	}
 	if _, err = decimal.NewFromString(p.Amount); err != nil {
-		return nil, fmt.Errorf("invalid amount %q: %v", p.Amount, err)
+		return nil, &ParamError{Msg: fmt.Sprintf("invalid amount %q: %v", p.Amount, err)}
 	}
 	return apitypes.TypedDataMessage{
 		"orderId":  p.OrderID,
@@ -277,11 +277,11 @@ func (p *OrderParams) message() (apitypes.TypedDataMessage, error) {
 // message 撤单签名 message
 func (p *CancelParams) message() (apitypes.TypedDataMessage, error) {
 	if p.OrderID == "" || p.Wallet == "" {
-		return nil, fmt.Errorf("cancel params missing required fields: %+v", p)
+		return nil, &ParamError{Msg: fmt.Sprintf("cancel params missing required fields: %+v", p)}
 	}
 	wallet, err := normalizeWallet(p.Wallet)
 	if err != nil {
-		return nil, err
+		return nil, &ParamError{Msg: err.Error()}
 	}
 	return apitypes.TypedDataMessage{
 		"orderId": p.OrderID,
@@ -315,3 +315,10 @@ func decodeSig(sigHex string) ([]byte, error) {
 	}
 	return b, nil
 }
+
+// ParamError 入参非法（必填字段缺失/地址/价格/数量解析失败）：与「签名本身
+// 不符」区分——验签方据此归类为参数错误（gRPC InvalidArgument）而非验签失败
+// （Unauthenticated），网关侧进而映射为 40000 而非 41003
+type ParamError struct{ Msg string }
+
+func (e *ParamError) Error() string { return e.Msg }

@@ -103,6 +103,96 @@ message RecentSettlementsResp {
   repeated RecentSettlement settlements = 1;
 }
 
+// ListTokens 已注册 token 元数据列表（token_tab + NATIVE 内置零地址），
+// 供前端展示 token 名称/地址/精度与下单签名域参数
+message ListTokensReq {
+}
+
+message TokenInfo {
+  string symbol = 1;    // 符号，如 TOKENA/TOKENB/NATIVE
+  string name = 2;      // 全名，如 TokenA
+  string address = 3;   // 链上地址（小写 hex），原生 token 为零地址
+  int32 decimals = 4;   // 精度（人读单位换算 10^-decimals）
+}
+
+message ListTokensResp {
+  repeated TokenInfo tokens = 1;
+  // 下单 EIP-712 签名域参数（common/tradesig，域随 Vault 部署绑定），
+  // 前端签名与 trade-svr 验签两侧共用，避免硬编码
+  int64 chain_id = 2;
+  string vault_addr = 3;
+  string domain_name = 4;
+  string domain_version = 5;
+}
+
+// GetBalances 用户各 token 余额（Redis ex:bal:{wallet}:{token} hash 的四字段，
+// 人读十进制串，无记录的 token 返回全 0）；wallet 从 gRPC metadata 获取，
+// 网关侧由登录态（JWT）写入
+message GetBalancesReq {
+}
+
+message BalanceInfo {
+  string token = 1;               // token 符号
+  string settled_available = 2;   // 已结算可用
+  string settled_frozen = 3;      // 已结算冻结（挂单占用）
+  string pending_available = 4;   // 待结算可用（清算入账未上链）
+  string pending_frozen = 5;      // 待结算冻结（挂单占用）
+}
+
+message GetBalancesResp {
+  repeated BalanceInfo balances = 1;
+}
+
+// GetMyOrders 用户订单列表（order_tab 按 created_at 降序）；wallet 从
+// gRPC metadata 获取，market 为空则不过滤
+message MyOrdersReq {
+  string market = 1;
+  int32 limit = 2;
+}
+
+message MyOrder {
+  string order_id = 1;
+  string market = 2;
+  int32 side = 3;         // 1 买 2 卖（consts.OrderSide）
+  int32 type = 4;         // 1 限价 2 市价（consts.OrderType）
+  string price = 5;       // 市价单为 "0"
+  string amount = 6;      // 原始数量
+  string remain_amount = 7;
+  string status = 8;      // consts.OrderStatus，撮合结果回写
+  int64 created_at_ms = 9;
+}
+
+message MyOrdersResp {
+  repeated MyOrder orders = 1;
+}
+
+// GetMyTrades 用户成交列表（trade_tab 按 taker/maker 维度合并，trade_time 降序）；
+// wallet 从 gRPC metadata 获取，market 为空则不过滤
+message MyTradesReq {
+  string market = 1;
+  int32 limit = 2;
+}
+
+message MyTrade {
+  int64 trade_id = 1;
+  string market = 2;
+  int64 trade_time_ms = 3;
+  string price = 4;
+  string amount = 5;
+  string quote_amount = 6;
+  int32 side = 7;            // 我方方向：1 买 2 卖
+  string role = 8;           // taker / maker（我方撮合角色）
+  string order_id = 9;       // 我方订单号
+  string fee = 10;           // 我方手续费（我方收到 token 计价）
+  string fee_token = 11;     // 手续费 token 符号
+  int32 clear_status = 12;   // 1 清算中 2 清算完成 3 清算失败（consts.TradeClearStatus）
+  int32 settle_status = 13;  // 0 未上链结算 1 已上链结算
+}
+
+message MyTradesResp {
+  repeated MyTrade trades = 1;
+}
+
 service Trade_svr {
   rpc Ping(Request) returns(Response);
   rpc CreateOrder(CreateOrderRequest) returns(CreateOrderResponse);
@@ -114,4 +204,13 @@ service Trade_svr {
   rpc GetRecentTrades(RecentTradesReq) returns(RecentTradesResp);
   // GetRecentSettlements 最近链上结算（settle_batch_tab 关联 trade_tab 真实数据）
   rpc GetRecentSettlements(RecentSettlementsReq) returns(RecentSettlementsResp);
+  // ListTokens 已注册 token 元数据（token_tab + NATIVE 内置）+ 签名域参数，
+  // 供前端 dashboard 展示 token 名称/地址与 EIP-712 下单签名
+  rpc ListTokens(ListTokensReq) returns(ListTokensResp);
+  // GetBalances 用户各 token 余额（Redis 四字段），wallet 走 gRPC metadata
+  rpc GetBalances(GetBalancesReq) returns(GetBalancesResp);
+  // GetMyOrders 用户订单列表（order_tab），wallet 走 gRPC metadata
+  rpc GetMyOrders(MyOrdersReq) returns(MyOrdersResp);
+  // GetMyTrades 用户成交列表（trade_tab taker/maker 维度合并），wallet 走 gRPC metadata
+  rpc GetMyTrades(MyTradesReq) returns(MyTradesResp);
 }

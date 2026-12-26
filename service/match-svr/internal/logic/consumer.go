@@ -89,9 +89,9 @@ func checkAndFillOffsetsMap(topics []string, markets []string, offsets map[strin
 			if !ok {
 				panic(fmt.Errorf("market %v has no partition", market))
 			}
-			_, hasOffset := partitionOffsets[partition]
-			if !hasOffset {
-				partitionOffsets = map[int]string{partition: "0"}
+			if _, hasOffset := partitionOffsets[partition]; !hasOffset {
+				// 追加键而非整表替换：多市场多分区时替换会丢掉其余分区的初始位点
+				partitionOffsets[partition] = "0"
 			}
 		}
 		offsets[topic] = partitionOffsets
