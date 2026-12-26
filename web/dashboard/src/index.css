@@ -39,3 +39,19 @@ body {
   background: var(--color-hx-panel);
   border-bottom: 1px solid var(--color-hx-border);
 }
+
+/* 可点击元素统一手型光标：Tailwind v4 preflight 不再默认给 button 设
+   pointer（v3 会），需显式补齐；禁用态用 not-allowed 区分 */
+button:not(:disabled),
+[role='button'],
+select,
+summary,
+a,
+[aria-label] {
+  cursor: pointer;
+}
+
+button:disabled,
+[aria-disabled='true'] {
+  cursor: not-allowed;
+}

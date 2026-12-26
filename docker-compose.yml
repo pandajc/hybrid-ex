@@ -41,6 +41,9 @@ services:
   #     - kafka
 
   anvil:
+    # 镜像默认用户 foundry(1000) 对 root 属主的 named volume /data 无写权限，
+    # --state 落盘会静默失败 → 重启后空链、已部署合约全丢；改 root 运行才能持久化
+    user: "0:0"
     image: ghcr.io/foundry-rs/foundry:latest
     container_name: ex-anvil
     ports:
