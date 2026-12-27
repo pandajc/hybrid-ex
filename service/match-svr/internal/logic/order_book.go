@@ -94,7 +94,10 @@ func newOrderListType() *PriceLevelOrderList {
 	}
 }
 
-// AddOrder 添加订单到列表，自动更新总数量
+// AddOrder 添加订单到列表，自动更新总数量。
+// totalAmount 的不变量是 Σ RemainAmount（该价位当前真实可成交量）：
+// 新挂单 Remain==Amount 两种写法等价；快照恢复的订单 Remain<Amount，
+// 必须按 Remain 累加，否则档位总量虚增成原始挂单量（深度图失真）
 func (olt *PriceLevelOrderList) AddOrder(order *Order) *bidlist.Node[*Order] {
 	var node *bidlist.Node[*Order]
 	if olt.list.Size() == 0 {
@@ -103,18 +106,21 @@ func (olt *PriceLevelOrderList) AddOrder(order *Order) *bidlist.Node[*Order] {
 	} else {
 		node = olt.list.InsertAfter(order, olt.list.BackNode())
 	}
-	olt.totalAmount = olt.totalAmount.Add(order.Amount)
+	olt.totalAmount = olt.totalAmount.Add(order.RemainAmount)
 	return node
 }
 
-// RemoveOrder 从列表中移除订单，自动更新总数量
+// RemoveOrder 从列表中移除订单，自动更新总数量。
+// 该订单此前每次成交已由 SubTotalAmount 扣过额度，剩余贡献就是 RemainAmount：
+// 撤单（部分成交后）按 Remain 扣刚好平衡；完全成交移除时 Remain=0 不再重复扣
+// （按 Amount 扣会多减 Σfills，档位总量漂移成负数）
 func (olt *PriceLevelOrderList) RemoveOrder(node *bidlist.Node[*Order]) *Order {
 	if node == nil {
 		return nil
 	}
 	order := olt.list.Remove(node)
 	if order != nil {
-		olt.totalAmount = olt.totalAmount.Sub(order.Amount)
+		olt.totalAmount = olt.totalAmount.Sub(order.RemainAmount)
 	}
 	return order
 }

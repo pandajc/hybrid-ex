@@ -101,7 +101,10 @@ func mapGrpcError(e error) *xerr.Error {
 		case strings.Contains(msg, "not onboarded"):
 			return xerr.NewCause(xerr.CodeTokenNotOnboarded, "", e)
 		default:
-			return xerr.NewCause(xerr.CodeInvalidParam, "", e)
+			// 校验类拒绝的 gRPC message 是服务端编写的用户文案（如市价买最小
+			// 粒度守卫带换算说明、字段校验指出可修正点），透传比通用
+			// "invalid parameter" 更友好；长度受前端 120 字符上限约束
+			return xerr.NewCause(xerr.CodeInvalidParam, msg, e)
 		}
 	case codes.NotFound:
 		return xerr.NewCause(xerr.CodeOrderNotFound, "", e)

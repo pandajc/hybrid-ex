@@ -223,14 +223,15 @@ func fundOnChain(t *testing.T, ctx context.Context, cli *ethclient.Client,
 }
 
 // waitCredited 等链上充值被 chain-svr 扫块、trade-svr 经 balance_flow 入账
-// settled_available（Redis 值为 scale 1e8 整数字符串，非 0 即可）
+// settled_available（Redis 值为 scale 1e8 大整数字符串，多轮充值累积后可超
+// int64 范围，必须用 big.Int 解析，非 0 即可）
 func waitCredited(t *testing.T, ctx context.Context, rdb *redis.Redis, wallet, token string) {
 	t.Helper()
 	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) {
 		v, err := rdb.HgetCtx(ctx, fmt.Sprintf(consts.RedisKeyBalance, wallet, token), "settled_available")
 		if err == nil && v != "" {
-			if d, perr := strconv.ParseInt(v, 10, 64); perr == nil && d > 0 {
+			if d, ok := new(big.Int).SetString(v, 10); ok && d.Sign() > 0 {
 				return
 			}
 		}
@@ -256,11 +257,12 @@ type demoBook struct {
 	cli     tradesvrclient.TradeSvr
 	makers  []*demoWallet
 	takers  []*demoWallet
-	resting []restingOrder // FIFO，最老在前，超限先撤
-	maxOpen int            // 在簿登记上限（含失效条目），控制账户冻结规模
+	resting []restingOrder // FIFO，最老在前，超 maxOpen 每轮撤 2 笔
+	maxOpen int            // 在簿登记上限：长寿命（≈100s），深度图两侧攒得住
 	mid     int64
-	lo, hi  int64 // 中枢价游走边界（残单夹缝内缩 margin），挂单永不越界穿越残单
-	runID   string
+	lo, hi   int64 // 中枢价游走边界（夹缝内缩 offMax+10），挂单永不越界穿越残单
+	offMax   int64 // 挂单距中枢最大偏移（盘口夹缝半宽派生，≤150）
+	runID    string
 	seq     int
 	placed  int
 	cancels int
@@ -269,6 +271,16 @@ type demoBook struct {
 // place 下单：nonce 自增防重放，成功后按 track 决定是否登记进在簿列表。
 // 任何失败只打日志不中断——演示容错优先，单笔失败不影响下一轮
 func (b *demoBook) place(ctx context.Context, w *demoWallet, side, otype, price, amount string, track bool) {
+	if track {
+		b.placeTo(ctx, w, side, otype, price, amount, &b.resting)
+		return
+	}
+	b.placeTo(ctx, w, side, otype, price, amount, nil)
+}
+
+// placeTo 下单并登记到指定列表（nil = 不登记）。响应 status 非 PENDING 视为
+// 被拒（如冻结不足）——只看 gRPC err 会把拒单当成功，盘口会无声饿死
+func (b *demoBook) placeTo(ctx context.Context, w *demoWallet, side, otype, price, amount string, list *[]restingOrder) {
 	b.seq++
 	oid := fmt.Sprintf("%s%s_%06d", demoOrderPrefix, b.runID, b.seq)
 	w.nonce++
@@ -282,27 +294,37 @@ func (b *demoBook) place(ctx context.Context, w *demoWallet, side, otype, price,
 		return
 	}
 	rpcCtx := metadata.NewOutgoingContext(ctx, metadata.Pairs("wallet", w.addr))
-	if _, err := b.cli.CreateOrder(rpcCtx, &tradesvrclient.CreateOrderRequest{
+	resp, err := b.cli.CreateOrder(rpcCtx, &tradesvrclient.CreateOrderRequest{
 		OrderId: oid, Market: demoMarket, Side: side, Type: otype,
 		Price: price, Amount: amount, Nonce: w.nonce, Signature: sig,
-	}); err != nil {
+	})
+	if err != nil {
 		b.t.Logf("demo order %s %s %s@%s: %v", oid, side, amount, price, err)
 		return
 	}
+	if resp.Status != "PENDING" {
+		b.t.Logf("demo order %s %s %s@%s rejected, status: %s", oid, side, amount, price, resp.Status)
+		return
+	}
 	b.placed++
-	if track {
-		b.resting = append(b.resting, restingOrder{w: w, id: oid})
+	if list != nil {
+		*list = append(*list, restingOrder{w: w, id: oid})
 	}
 }
 
-// cancelOldest 撤掉最老一条登记：任何错误（含已成交/已撤销）都视为终态，
-// 从登记表移除——演示不区分失败原因，失效条目按轮排空即可
+// cancelOldest 撤掉普通在簿最老一条
 func (b *demoBook) cancelOldest(ctx context.Context) {
 	if len(b.resting) == 0 {
 		return
 	}
 	ro := b.resting[0]
 	b.resting = b.resting[1:]
+	b.cancelOne(ctx, ro)
+}
+
+// cancelOne 撤单：任何错误（含已成交/已撤销）都视为终态——演示不区分失败
+// 原因，失效条目按轮排空即可
+func (b *demoBook) cancelOne(ctx context.Context, ro restingOrder) {
 	sig, err := demoSigner.SignCancel(ro.w.key, tradesig.CancelParams{Wallet: ro.w.addr, OrderID: ro.id})
 	if err != nil {
 		b.t.Logf("demo sign cancel %s: %v", ro.id, err)
@@ -323,21 +345,32 @@ func (b *demoBook) trim(ctx context.Context, cap int) {
 	}
 }
 
-// demoLadder 阶梯价位偏移（相对中枢价）：小步距，保证挂单始终落在残单夹缝内
-var demoLadder = []int64{15, 30, 45}
+// demoFarBand 远档价位比例（× offMax，offMax 为盘口可用半宽）：近档固定 15 供
+// 吃单成交，远档按比例铺开给深度图形体——中枢价漂移会把旧档漂进吃单射程，
+// 远档足够远才能在被扫掉前保持盘口厚度
+var demoFarBand = []float64{0.33, 0.66, 1.0}
 
 // tick 一轮演示动作（每 2s）：
-//  1. 中枢价随机游走（周期性大幅跳动，深度图形态变化更明显），始终夹在
-//     [lo, hi]（残单夹缝内缩 margin）内，挂单永不越界穿越残单
-//  2. 撤最老挂单腾位 + 超限修剪（盘口持续换血）
-//  3. 双边各 3 档 maker 挂单（轮转 4 个账户），最近档固定 mid±15 保证有货
-//  4. 一对穿越盘口的吃单限价：outbox 全局 FIFO + 撮合分区顺序消费，
-//     maker 先入簿 taker 后到必成交（同 seed_test 的顺序保证），
-//     吃单价 mid±25 覆盖最近档全部抖动（15+8）且不越过夹缝边界
+//  1. 中枢价均值回归（锚 50000 + 噪声 + 周期性跳动），夹在 [lo, hi] 内——
+//     自由随机游走会连续数分钟单边漂移，把一侧档位反复送进吃单射程扫光
+//  2. 双边对称下单：近档各 1（吃单每轮的对手盘）+ 远档各 2（深度形体，
+//     量随档位放大），全部进同一个长寿命列表（maxOpen=300 ≈ 100s 寿命）
+//  3. 修剪克制：只在超 maxOpen 时每轮撤最老 2 笔——老单早已 relay 完毕；
+//     绝不撤新单（relay 未处理就撤的单会被 "canceled before relay" 跳过，
+//     永不进撮合，盘口直接饿死）
+//  4. 一对穿越盘口的吃单限价：maker 先入簿 taker 后到必成交（同 seed_test
+//     的顺序保证），吃单价 mid±24 只吃近档，买单卖单成交节奏对称
 func (b *demoBook) tick(ctx context.Context, n int) {
-	step := rand.Int63n(41) - 20
+	step := (50000 - b.mid) / 25
+	if step > 6 {
+		step = 6
+	}
+	if step < -6 {
+		step = -6
+	}
+	step += rand.Int63n(13) - 6
 	if n%15 == 14 {
-		step = rand.Int63n(81) - 40
+		step += rand.Int63n(41) - 20
 	}
 	b.mid += step
 	if b.mid < b.lo {
@@ -347,28 +380,40 @@ func (b *demoBook) tick(ctx context.Context, n int) {
 		b.mid = b.hi
 	}
 
-	b.trim(ctx, b.maxOpen)
-	b.cancelOldest(ctx) // 每轮固定再撤最老一笔，保证在簿也持续流动
-
-	// 双边各 3 档：k=0 固定最近档 mid±15，k=1/2 从阶梯轮转取远档
-	for k := 0; k < 3; k++ {
-		off := int64(15)
-		if k > 0 {
-			off = demoLadder[(n+k)%len(demoLadder)]
-		}
-		off += rand.Int63n(9)
-		ms := b.makers[(n*3+k)%len(b.makers)]
-		b.place(ctx, ms, "sell", "limit", strconv.FormatInt(b.mid+off, 10), randAmount(0.3, 2.5), true)
-		mb := b.makers[(n*3+k+1)%len(b.makers)]
-		b.place(ctx, mb, "buy", "limit", strconv.FormatInt(b.mid-off, 10), randAmount(0.3, 2.5), true)
+	if len(b.resting) > b.maxOpen {
+		b.cancelOldest(ctx)
+		b.cancelOldest(ctx)
 	}
 
-	// 吃单对：买穿卖一（mid+25 ≥ 最抖卖档 mid+23）、卖穿买一（mid-25），
-	// 市价单不用——市价扫单无法限制上限，会扫进夹缝外的毒残单
+	// 近档：双边各 1，mid±15+j（0..8），吃单价 mid±24 恰好覆盖
+	off := int64(15) + rand.Int63n(9)
+	amt := randAmount(0.5, 2.5)
+	b.place(ctx, b.makers[n%len(b.makers)], "sell", "limit",
+		strconv.FormatInt(b.mid+off, 10), amt, true)
+	b.place(ctx, b.makers[(n+1)%len(b.makers)], "buy", "limit",
+		strconv.FormatInt(b.mid-off, 10), amt, true)
+
+	// 远档：双边各 2，档位轮转（0.33/0.66/1.0 × offMax），量随档位放大——
+	// 离吃单射程（±24 + 漂移）足够远，两侧深度形体持续存在
+	for k := 0; k < 2; k++ {
+		band := demoFarBand[(n+k)%len(demoFarBand)]
+		foff := int64(float64(b.offMax) * band)
+		foff += rand.Int63n(9)
+		famt := randAmount(1.5, 5.0)
+		if band == 1.0 {
+			famt = randAmount(8, 20) // 最远档 = 深度墙
+		}
+		b.place(ctx, b.makers[(n*2+k)%len(b.makers)], "sell", "limit",
+			strconv.FormatInt(b.mid+foff, 10), famt, true)
+		b.place(ctx, b.makers[(n*2+k+1)%len(b.makers)], "buy", "limit",
+			strconv.FormatInt(b.mid-foff, 10), famt, true)
+	}
+
+	// 吃单对：买穿卖一（mid+24 ≥ 最抖卖档 mid+23）、卖穿买一（mid-24）
 	b.place(ctx, b.takers[n%len(b.takers)], "buy", "limit",
-		strconv.FormatInt(b.mid+25, 10), randAmount(0.4, 1.2), false)
+		strconv.FormatInt(b.mid+24, 10), randAmount(0.4, 1.2), false)
 	b.place(ctx, b.takers[(n+1)%len(b.takers)], "sell", "limit",
-		strconv.FormatInt(b.mid-25, 10), randAmount(0.4, 1.2), false)
+		strconv.FormatInt(b.mid-24, 10), randAmount(0.4, 1.2), false)
 
 	b.t.Logf("demo tick %d mid=%d open=%d placed=%d cancelReq=%d",
 		n, b.mid, len(b.resting), b.placed, b.cancels)
@@ -557,12 +602,18 @@ func TestDashboardLiveDemo(t *testing.T) {
 	}
 	t.Logf("demo pricing inside residual gap [%d, %d]", gapLo, gapHi)
 
+	// 挂单最大偏移：夹缝半宽派生（留 100 给中枢游走窗口），上限 150
+	offMax := (gapHi - gapLo - 100) / 2
+	if offMax > 150 {
+		offMax = 150
+	}
 	book := &demoBook{
 		t: t, cli: cli, makers: makers, takers: takers,
-		maxOpen: 40,
+		maxOpen: 300, // 长寿命（6 单/轮 → ≈100s），深度图两侧攒得住
 		mid:     50000,
-		lo:      gapLo + 85,
-		hi:      gapHi - 85,
+		lo:      gapLo + offMax + 10,
+		hi:      gapHi - offMax - 10,
+		offMax:  offMax,
 		runID:   strconv.FormatInt(time.Now().UnixNano(), 10),
 	}
 	if book.mid < book.lo {
@@ -572,12 +623,16 @@ func TestDashboardLiveDemo(t *testing.T) {
 		book.mid = book.hi
 	}
 
-	// 预热双边各 3 档，启动即有完整深度图
-	for k, off := range demoLadder {
+	// 预热双边 4 档（同 tick 档位结构），启动即有完整深度图
+	warmOffs := []int64{15,
+		int64(float64(book.offMax) * demoFarBand[0]),
+		int64(float64(book.offMax) * demoFarBand[1]),
+		book.offMax}
+	for k, off := range warmOffs {
 		book.place(ctx, book.makers[k%len(book.makers)], "sell", "limit",
-			strconv.FormatInt(book.mid+off, 10), randAmount(0.5, 2.0), true)
+			strconv.FormatInt(book.mid+off, 10), randAmount(0.5, 2.5), true)
 		book.place(ctx, book.makers[(k+1)%len(book.makers)], "buy", "limit",
-			strconv.FormatInt(book.mid-off, 10), randAmount(0.5, 2.0), true)
+			strconv.FormatInt(book.mid-off, 10), randAmount(0.5, 2.5), true)
 	}
 
 	t.Logf("demo started: market=%s makers=%d takers=%d runID=%s",

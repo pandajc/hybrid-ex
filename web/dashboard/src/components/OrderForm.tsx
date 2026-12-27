@@ -1,4 +1,6 @@
 // OrderForm.tsx 下单：限价/市价 + 买/卖，价格限 2 位小数、数量限 4 位小数；
+// amount 语义跟随订单类型（与撮合引擎/冻结契约一致）：限价单与市价卖单为
+// base 数量，市价买单为 quote 预算（引擎按 best ask 折算 base，spent=amount）。
 // 提交前按 common/tradesig Order 类型 EIP-712 签名（钱包可见全部业务参数：
 // 订单号/市场/方向/类型/价格/数量/nonce/过期时间）
 import { useCallback, useEffect, useState } from 'react'
@@ -117,6 +119,13 @@ export function OrderForm({ market, tokens, pickedPrice }: {
 
   const disabled = busy || !isLoggedIn
 
+  // 市场符号（TOKENA-TOKENB → base=TOKENA / quote=TOKENB）；市场未加载时兜底英文
+  const [baseSymbol, quoteSymbol] = market.split('-')
+  // 市价买单的 amount 是 quote 预算（花多少 quote），其余场景都是 base 数量——
+  // 字段语义必须跟着切换，否则用户以为在按 base 数量买单（0.2 被当成 0.2 TOKENB
+  // 预算，只买到 0.000004 base，看起来像 bug）
+  const amountIsQuote = orderType === 'market' && side === 'buy'
+
   return (
     <div className="rounded-lg border border-hx-border bg-hx-panel p-3">
       <div className="mb-3 flex items-center justify-between">
@@ -164,11 +173,13 @@ export function OrderForm({ market, tokens, pickedPrice }: {
       />
       <Field
         label="Amount"
-        suffix="base"
+        suffix={amountIsQuote ? (quoteSymbol || 'quote') : (baseSymbol || 'base')}
         value={amount}
-        placeholder="0.0000"
+        placeholder={amountIsQuote ? '0.00' : '0.0000'}
         onChange={(v) => setAmount(clampDecimals(v, AMOUNT_DECIMALS))}
-        hint={`Up to ${AMOUNT_DECIMALS} decimal places`}
+        hint={amountIsQuote
+          ? `Market buy spends up to this much ${quoteSymbol || 'quote'} at the best ask; minimum buy 0.001 ${baseSymbol || 'base'} equivalent`
+          : `Up to ${AMOUNT_DECIMALS} decimal places`}
       />
 
       {error && <p className="mt-2 text-xs text-hx-ask">{error}</p>}

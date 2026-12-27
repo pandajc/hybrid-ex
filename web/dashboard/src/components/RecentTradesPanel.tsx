@@ -1,7 +1,9 @@
 // RecentTradesPanel.tsx 最近成交流水（公开行情）：含 Trade ID，可与
 // Settlements 面板中同一笔成交的链上批次对上。
+// Amount/Quote 直出后端规范十进制串：固定 4 位舍入会把市价买小预算的灰尘成交
+// （amount=0.000003998）显示成 0，看起来像 bug。Price 仍按 2 位格式化
 import { Panel, EmptyState } from './Panel'
-import { fmtPrice, fmtAmount, fmtTime } from '../lib/format'
+import { fmtPrice, fmtTime } from '../lib/format'
 import type { RecentTrade } from '../lib/api'
 
 export function RecentTradesPanel({ trades }: { trades: RecentTrade[] }) {
@@ -31,8 +33,8 @@ export function RecentTradesPanel({ trades }: { trades: RecentTrade[] }) {
                   <td className={`num py-0.5 pr-2 ${t.taker_side === 'BUY' ? 'text-hx-bid' : 'text-hx-ask'}`}>
                     {fmtPrice(t.price)}
                   </td>
-                  <td className="num py-0.5 pr-2">{fmtAmount(t.amount)}</td>
-                  <td className="num py-0.5">{fmtPrice(t.quote_amount)}</td>
+                  <td className="num py-0.5 pr-2" title={t.amount}>{t.amount}</td>
+                  <td className="num py-0.5" title={t.quote_amount}>{t.quote_amount}</td>
                 </tr>
               ))}
             </tbody>

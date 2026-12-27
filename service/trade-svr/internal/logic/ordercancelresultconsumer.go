@@ -132,6 +132,13 @@ func (s *OrderCancelResultConsumer) handle(ctx context.Context, result *mq.Cance
 	if err != nil {
 		return fmt.Errorf("finalize cancel, orderId: %s: %w", orderId, err)
 	}
+	if finalizeResult == "filled_skip" {
+		// 取消与成交竞态：订单已成交终态（撮合侧不在簿的晚到回执），终态不可
+		// 改写成 CANCELED——同 mark_order_traded 对 CANCELED 的保护语义
+		logc.Infof(ctx, "cancel result skipped, order already filled, orderId: %v, wallet: %v",
+			orderId, wallet)
+		return nil
+	}
 	if err := s.orderDAO.UpdateStatus(ctx, orderId, consts.OrderStatusCanceled); err != nil {
 		return fmt.Errorf("update order status, orderId: %s: %w", orderId, err)
 	}

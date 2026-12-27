@@ -130,9 +130,11 @@ func initConsumerMetas(ctx context.Context, svcCtx *svc.ServiceContext,
 		{consts.TopicOrderCancel, func(ctx context.Context, matchEngine *MatchEngine, order *Order) error {
 			ok := matchEngine.CancelOrder(order.OrderID)
 			if !ok {
-				// 订单不存在（已完全成交 / 消息乱序）：不发取消结果（不误触解冻）
-				logc.Infof(ctx, "cancel order not found in book, skip result, orderId: %v", order.OrderID)
-				return nil
+				// 订单不在簿（市价单永不挂簿 / 已完全成交 / 消息乱序）：簿内无可删，
+				// 但回执仍必须发——CANCEL_REQUESTED 收不到回执就永远无法解冻收尾
+				// （部分成交的市价单冻结记录还留有余量）。晚到回执误触已成交单的
+				// 风险由消费侧 finalize_cancel 的 FILLED/SETTLED 终态守卫兜住
+				logc.Infof(ctx, "cancel order not in book, emit finalize result, orderId: %v", order.OrderID)
 			}
 			value, err := json.Marshal(mq.CancelResultMessage{
 				OrderId: order.OrderID,

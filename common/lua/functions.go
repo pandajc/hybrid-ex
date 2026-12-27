@@ -434,7 +434,8 @@ func MarkSentOrCancel(ctx context.Context, rdb *zeroredis.Redis, orderKey, freez
 }
 
 // FinalizeCancel 撮合取消确认（取消结果消费调用）：解冻冻结记录余量、订单置
-// CANCELED，返回 "canceled"；重复结果消息返回 "duplicate"
+// CANCELED，返回 "canceled"；重复结果消息返回 "duplicate"；已成交终态
+// （FILLED/SETTLED，取消与成交竞态的晚到回执）返回 "filled_skip"，不改写终态
 func FinalizeCancel(ctx context.Context, rdb *zeroredis.Redis, balanceKey, freezeKey, orderKey,
 	userPendingKey, globalPendingKey, userOpenOrdersKey, orderId string) (string, error) {
 	return fcallStatus(ctx, rdb, []any{"fcall", FuncFinalizeCancel, 6,

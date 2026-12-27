@@ -130,7 +130,8 @@ const GENERIC_ERROR = 'System busy, please try again later'
 // FRIENDLY_MSGS 错误码 → 前端文案（与 common/err 码表对齐）。未知业务码
 // （4xxxx）回退服务端短文案；未知/系统码一律兜底
 const FRIENDLY_MSGS: Record<number, string> = {
-  40000: 'Invalid request parameters',
+  // 40000 不在此覆盖：参数校验的拒绝文案由服务端透传（带换算说明/可修正点），
+  // 走下方 4xxxx 原文回退（120 字符上限内）
   40100: 'Sign in required',
   40101: 'Login challenge expired, please retry sign-in',
   40102: 'Signature verification failed',

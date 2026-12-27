@@ -1,5 +1,6 @@
 // Header.tsx 顶栏：品牌/市场切换/行情摘要/钱包连接与登录
 import { ConnectButton } from '@rainbow-me/rainbowkit'
+import { useAccount, useConfig } from 'wagmi'
 import { useAuth } from '../hooks/useAuth'
 import { fmtPrice, shortAddress } from '../lib/format'
 import type { DepthData } from '../lib/api'
@@ -69,9 +70,47 @@ export function Header({ market, markets, depth, onMarketChange }: {
         ) : (
           <SignInButton />
         )}
-        <ConnectButton showBalance={false} chainStatus="icon" />
+        <ConnectWalletButton />
       </div>
     </header>
+  )
+}
+
+// ConnectWalletButton 紧凑连接按钮（替换 RainbowKit 默认大按钮）：未连接显示
+// "Connect Wallet" 开连接弹窗；已连接显示缩略地址开账户菜单（含 Disconnect）。
+// 打开弹窗前先自愈 wagmi 残留状态：注入式钱包（MetaMask 等）在钱包层从不真正
+// 断开授权，断开/刷新后 wagmi 的 state.current 可能残留旧 connector uid 而 UI
+// 已按未连接渲染——此时点同一钱包，connect 动作里 `uid === state.current` 直接
+// 抛 "Connector already connected"（@wagmi/core actions/connect.js 的检查）。
+// UI 未连接但 current 有值 = 定义上的错位状态，打开弹窗前清掉即可自愈
+function ConnectWalletButton() {
+  const { isConnected } = useAccount()
+  const config = useConfig()
+  return (
+    <ConnectButton.Custom>
+      {({ account, openAccountModal, openConnectModal }) => {
+        const connected = isConnected && !!account
+        return (
+          <button
+            onClick={() => {
+              if (!isConnected && config.state.current) {
+                config.setState((x) => ({
+                  ...x,
+                  connections: new Map(),
+                  current: null,
+                  status: 'disconnected',
+                }))
+              }
+              if (connected) openAccountModal()
+              else openConnectModal()
+            }}
+            className="rounded border border-hx-border bg-hx-bg px-3 py-1 text-xs text-hx-text hover:bg-white/5"
+          >
+            {connected ? shortAddress(account.address) : 'Connect Wallet'}
+          </button>
+        )
+      }}
+    </ConnectButton.Custom>
   )
 }
 

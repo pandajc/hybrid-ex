@@ -17,6 +17,7 @@ import (
 
 	"github.com/shopspring/decimal"
 	"github.com/zeromicro/go-zero/core/logc"
+	"github.com/zeromicro/go-zero/core/stores/redis"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -84,6 +85,23 @@ func (l *CreateOrderLogic) CreateOrder(in *trade_svr.CreateOrderRequest) (*trade
 	if orderType == consts.OrderTypeLimit {
 		if price, err = parseDecimal(in.Price, "price"); err != nil {
 			return nil, err
+		}
+	}
+
+	// 市价买单额度语义守卫：amount 是 quote 预算（冻结=amount），按深度快照最优
+	// 卖价折算出的 base 数量不足最小交易粒度时直接拒绝。小额预算按字面理解
+	// （想买 X 个 base）填进来会折算出灰尘级 base（如 0.02 quote @ 50025 →
+	// 4e-7 base），成交后全是看不懂的灰尘数字，且灰尘成交正是撮合除法残渣
+	// 卡死事故的诱因（引擎已修，但灰尘单本身仍无意义）。取价走 Redis 深度
+	// 快照（match-svr 2s 维护，与撮合实盘同源）；快照缺失/无卖盘时跳过校验
+	// ——不在此强依赖 match-svr 存活，扫不到对手盘的市价单在撮合层自然不成交
+	if orderType == consts.OrderTypeMarket && side == consts.OrderSideBid {
+		if bestAsk, ok := bestAskFromSnapshot(l.ctx, l.svcCtx.Rdb, in.Market); ok {
+			if implied := amount.Div(bestAsk); implied.LessThan(marketBuyMinBase) {
+				return nil, status.Errorf(codes.InvalidArgument,
+					"market buy amount too small: %s %s at ask %s buys only %s %s (min %s %s)",
+					in.Amount, quote, bestAsk.String(), implied.String(), base, marketBuyMinBase.String(), base)
+			}
 		}
 	}
 
@@ -274,4 +292,34 @@ func typeCode(t string) consts.OrderType {
 		return consts.OrderTypeLimit
 	}
 	return consts.OrderTypeMarket
+}
+
+// marketBuyMinBase 市价买单折算 base 的最小交易粒度：quote 预算 ÷ best_ask
+// 低于 0.001 base 的市价买单视为灰尘单拒收（门槛随盘口价格自适应：
+// best_ask 50025 时约合 50 TOKENB 起充）
+var marketBuyMinBase = decimal.NewFromFloat(0.001)
+
+// depthSnapshotMin 深度快照校验所需的最小解析结构（asks 首档即最优卖价）
+type depthSnapshotMin struct {
+	Asks []struct {
+		Price string `json:"price"`
+	} `json:"asks"`
+}
+
+// bestAskFromSnapshot 从 Redis 深度快照读最优卖价；快照缺失/解析失败/无卖盘
+// 一律返回 ok=false（调用方跳过校验，不阻断下单主链路）
+func bestAskFromSnapshot(ctx context.Context, rdb *redis.Redis, market string) (decimal.Decimal, bool) {
+	raw, err := rdb.LindexCtx(ctx, fmt.Sprintf(consts.RedisKeyOrderBookSnapshot, market), 0)
+	if err != nil || raw == "" {
+		return decimal.Decimal{}, false
+	}
+	var snap depthSnapshotMin
+	if json.Unmarshal([]byte(raw), &snap) != nil || len(snap.Asks) == 0 {
+		return decimal.Decimal{}, false
+	}
+	best, err := decimal.NewFromString(snap.Asks[0].Price)
+	if err != nil || best.Sign() <= 0 {
+		return decimal.Decimal{}, false
+	}
+	return best, true
 }

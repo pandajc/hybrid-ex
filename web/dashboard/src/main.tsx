@@ -26,7 +26,8 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <WagmiProvider config={wagmiConfig}>
       <QueryClientProvider client={queryClient}>
-        <RainbowKitProvider theme={darkTheme()}>
+        {/* locale 锁 en-US：默认跟随浏览器语言，中文系统会渲染出中文按钮/菜单 */}
+        <RainbowKitProvider theme={darkTheme()} locale="en-US">
           <ToastProvider>
             <AuthProvider>
               <App />

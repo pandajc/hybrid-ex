@@ -33,14 +33,18 @@ export function shortAddress(addr: string): string {
   return shortHash(addr, 6, 4)
 }
 
-// clampDecimals 输入小数位限制：超出 maxDecimals 的尾数直接截断
+// clampDecimals 输入小数位限制：超出 maxDecimals 的尾数直接截断。
+// 必须保留「刚敲入的小数点」（输入含 '.' 但小数位还没数字）：否则受控输入
+// 会在打点瞬间把 '.' 剥掉，用户永远无法继续输入小数（Amount/Price 都中招）
 export function clampDecimals(input: string, maxDecimals: number): string {
   if (maxDecimals <= 0) return input.replace(/[^\d]/g, '')
   const m = input.match(new RegExp(`^(\\d*)(?:\\.(\\d{0,${maxDecimals}}))?`))
   if (!m) return ''
   const [, intPart, decPart] = m
-  if (decPart === undefined) return input.includes('.') ? `${intPart}.` : intPart
-  return decPart !== undefined && decPart !== '' ? `${intPart}.${decPart}` : intPart
+  if (decPart === undefined || decPart === '') {
+    return input.includes('.') ? `${intPart}.` : intPart
+  }
+  return `${intPart}.${decPart}`
 }
 
 // isValidDecimal 数字串校验（提交前检查）

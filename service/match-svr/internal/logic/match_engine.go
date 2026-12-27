@@ -74,6 +74,21 @@ func (m *MatchEngine) Match(ctx context.Context, order *Order) error {
 				// 市价买单：base 成交量 ≤ maker 余量 且 quote 成交额 ≤ 剩余预算
 				filledBase = decimal.Min(oppositeOrder.RemainAmount, order.RemainAmount.Div(bestPrice))
 				takerCost = filledBase.Mul(bestPrice)
+				// 除法残渣收口：Div 按 16 位小数截断，乘回 bestPrice 恒略小于预算
+				// （0.2/50025×50025 = 0.1999999999999875，残渣 1.25e-14），残渣再除
+				// 会被截成 0，订单永远差一点打不满 → 无限发 amount=0 成交，撮合
+				// 卡死、快照/offset 冻结。残差低于最小记账单位（scale 1e8）时把
+				// 成交额收紧到全部预算，让订单正常打满
+				residue := order.RemainAmount.Sub(takerCost)
+				if residue.Sign() > 0 && residue.LessThan(decimal.NewFromFloat(1e-8)) {
+					takerCost = order.RemainAmount
+				}
+			}
+			// 预算残渣连最小 base 单位都买不起（Div 截为 0）：按预算耗尽处理并
+			// 结束撮合，绝不能对 filledBase=0 继续——否则无限发 amount=0 成交
+			if filledBase.IsZero() {
+				order.RemainAmount = decimal.Zero
+				break
 			}
 			// 先发成交消息（账本未动），失败即中止，重投后确定性重撮合
 			if err := m.emitTrade(ctx, order, oppositeOrder, bestPrice, filledBase, takerCost); err != nil {

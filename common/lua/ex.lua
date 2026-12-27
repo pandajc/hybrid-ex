@@ -419,6 +419,13 @@ local function finalize_cancel(keys, args)
     if status == 'CANCELED' then
         return {ok = 'duplicate'}
     end
+    -- 已成交终态（取消与成交竞态，撮合侧不在簿的晚到回执）：冻结记录虽还在
+    -- （clear_trade 扣到 0 不删），余量必为 0，且终态不可改写成 CANCELED。
+    -- 市价单永不挂簿，其取消回执必然走「不在簿」路径，没有这个守卫会把
+    -- FILLED 订单误标成 CANCELED
+    if status == 'FILLED' or status == 'SETTLED' then
+        return {ok = 'filled_skip'}
+    end
     if redis.call('EXISTS', freeze_key) ~= 1 then
         return {ok = 'duplicate'}
     end

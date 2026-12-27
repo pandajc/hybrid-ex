@@ -1,6 +1,8 @@
 // MyTrades.tsx 我的成交列表：我方视角（角色/方向/手续费）+ 清算与链上结算状态
+// Amount/Fee 直出后端规范十进制串，不走 fmtAmount 固定 4 位——灰尘级成交
+// （市价买小预算 0.000003998）会被舍入成 0，看起来像 bug
 import { Panel, EmptyState, TradeStatusChip } from './Panel'
-import { fmtAmount, fmtPrice, fmtTime } from '../lib/format'
+import { fmtPrice, fmtTime } from '../lib/format'
 import type { MyTrade } from '../lib/api'
 
 export function MyTrades({ trades }: { trades: MyTrade[] | null }) {
@@ -35,9 +37,9 @@ export function MyTrades({ trades }: { trades: MyTrade[] | null }) {
                   </td>
                   <td className="py-0.5 pr-2 text-left capitalize text-hx-dim">{t.role}</td>
                   <td className="num py-0.5 pr-2">{fmtPrice(t.price)}</td>
-                  <td className="num py-0.5 pr-2">{fmtAmount(t.amount)}</td>
+                  <td className="num py-0.5 pr-2" title={t.amount}>{t.amount}</td>
                   <td className="num py-0.5 pr-2 text-hx-dim">
-                    {Number(t.fee) > 0 ? `${fmtAmount(t.fee)} ${t.fee_token}` : '—'}
+                    {Number(t.fee) > 0 ? `${t.fee} ${t.fee_token}` : '—'}
                   </td>
                   <td className="py-0.5">
                     <TradeStatusChip clearStatus={t.clear_status} settleStatus={t.settle_status} />

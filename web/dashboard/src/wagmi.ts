@@ -3,9 +3,6 @@ import { defineChain } from 'viem'
 import { RainbowKitProvider, connectorsForWallets } from '@rainbow-me/rainbowkit'
 import {
   injectedWallet,
-  metaMaskWallet,
-  rabbyWallet,
-  coinbaseWallet,
   walletConnectWallet,
 } from '@rainbow-me/rainbowkit/wallets'
 
@@ -27,11 +24,14 @@ const wcProjectId = import.meta.env.VITE_WALLETCONNECT_PROJECT_ID
 const connectors = connectorsForWallets(
   [
     {
-      // injectedWallet 排第一：按 EIP-6963/window.ethereum 自动探测实际安装的
-      // 钱包扩展，避免「选了 MetaMask 但应答的是 Coinbase/OKX 等其它注入实现」
-      // 导致签名请求被无弹窗拒绝（4100 unauthorized）
+      // 只留 injectedWallet：它按 EIP-6963/window.ethereum 自动探测实际安装的
+      // 钱包扩展（MetaMask/Rabby/OKX 等都会广播），避免「选了 MetaMask 但应答的
+      // 是其它注入实现」导致签名被无弹窗拒绝（4100 unauthorized）。
+      // 不能再并列 metaMaskWallet/rabbyWallet 等——它们与 injectedWallet 会为
+      // 同一个 provider 注册多个 connector 实例，断开后重连时 wagmi 残留
+      // current 记录与重复实例叠加，直接触发 "Connector already connected"
       groupName: 'Browser Wallets',
-      wallets: [injectedWallet, metaMaskWallet, rabbyWallet, coinbaseWallet],
+      wallets: [injectedWallet],
     },
     ...(wcProjectId
       ? [{ groupName: 'Mobile', wallets: [walletConnectWallet] }]
