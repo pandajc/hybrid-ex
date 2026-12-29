@@ -42,7 +42,7 @@ CREATE INDEX IF NOT EXISTS idx_trade_tab_market_time ON trade_tab (market, trade
 -- 补偿扫描：只扫清算中的行（部分索引）
 CREATE INDEX IF NOT EXISTS idx_trade_tab_unclear ON trade_tab (updated_at) WHERE clear_status = 1;
 
-COMMENT ON TABLE trade_tab IS '成交表';
+COMMENT ON TABLE trade_tab IS '成交表：match engine 产出的成交记录，行内推进清算状态与链上结算状态';
 COMMENT ON COLUMN trade_tab.trade_id IS '成交 ID，撮合侧 sonyflake 生成';
 COMMENT ON COLUMN trade_tab.market IS '交易对，如 TOKENA-TOKENB';
 COMMENT ON COLUMN trade_tab.price IS '成交价（quote/base）';
